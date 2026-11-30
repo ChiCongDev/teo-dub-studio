@@ -24,6 +24,10 @@ CLOSED = 'Tèo đã đóng;'  # Starts the message `close` leaves on an armed ro
 RESUME_MARGIN_SECONDS = 60  # A time closer than this at reopening counts as passed.
 # 24/11/2026 (owner): a post Tèo was working on (these states) that ends, whatever the end, has the account's numbers read afterwards.
 RUN_STATES = frozenset({'preparing', 'submitting', 'verifying'})
+# 30/11/2026 (owner, F2 PC 29/11 19:00/19:05: two posts stopped before Publish and were never posted): a post that stops before
+# its Publish click is given a new attempt by Tèo itself this long after (at most page_schedule_recovery.AUTO_RETRY_LIMIT times).
+AUTO_RETRY_SECONDS = 15*60
+AUTO_RETRY_BUSY_SECONDS = 120  # The schedule's locks still busy this long after the stop: no automatic attempt.
 STATE_LABELS = {'scheduled':'Đã lưu, chưa bật', 'armed':'Đang chờ giờ đăng', 'paused':'Đã tạm dừng',
     'preparing':'Đang chuẩn bị trong Chrome', 'submitting':'Đang gửi tới Facebook',
     'verifying':'Đã gửi — đang xác minh', 'published':'Đã xác nhận đăng',
@@ -172,6 +176,7 @@ class PageScheduleStore:
         due_at = float(due_at)
         if not time.time()+5 < due_at < time.time()+366*86400:
             raise ValueError('Chọn giờ đăng trong tương lai, tối đa một năm tới.')
+        self._refuse_facebook_minute(account_id, page_key, due_at)
         if len(caption)+len(hashtags)>60000:
             raise ValueError('Caption và hashtag quá dài; tối đa tổng 60.000 ký tự.')
         page = self.activity.page(account_id,page_key)
@@ -212,6 +217,7 @@ class PageScheduleStore:
         due_at = float(due_at)
         if not time.time()+5 < due_at < time.time()+366*86400:
             raise ValueError('Chọn giờ đăng trong tương lai, tối đa một năm tới.')
+        self._refuse_facebook_minute(account_id, page_key, due_at)
         page = self.activity.page(account_id, page_key)
         target = {key: page.get(key, '') for key in ('name', 'url', 'page_id')}
         if not re.fullmatch(r'[0-9]+', target['page_id']):
@@ -255,6 +261,11 @@ class PageScheduleStore:
                          'Đã lưu lịch bài chữ; chưa bật tự động.'))
         return self.get(ident)
 
+    def _refuse_facebook_minute(self, account_id, page_key, due_at, ident=''):
+        """26/11/2026 (owner): Tèo never posts on a Page at the minute of a post already scheduled on Facebook."""
+        from teodub.page_schedule_facebook import refuse_minute
+        refuse_minute(self, account_id, page_key, due_at, ident)
+
     def update(self, ident, *, expected=None, **values):
         if set(values)-{'due_at','state','message','request_id','phase','attempted_at','finished_at'}:
             raise ValueError('Không thay đổi nội dung/Page/video đã duyệt của lịch đăng.')
@@ -273,6 +284,7 @@ class PageScheduleStore:
             raise ValueError('Lịch đã có lượt chuẩn bị/gửi. Kiểm tra bài trên Facebook trước; không tự đăng lại.')
         if not time.time()+5 < float(due_at) < time.time()+366*86400:
             raise ValueError('Chọn giờ đăng mới trong tương lai, tối đa một năm tới.')
+        self._refuse_facebook_minute(row['account_id'], row['page_key'], due_at, ident)
         return self.update(ident, expected={'scheduled','paused','needs_attention'}, due_at=float(due_at),
                            state='scheduled',message='Đã đổi giờ; cần bấm Bật / Tiếp tục lịch.')
 
@@ -508,9 +520,9 @@ class PageScheduleStore:
         from teodub.page_schedule_recovery import can_recover
         return can_recover(self, row)
 
-    def recovery_preview(self, account_id, page_key, ident):
+    def recovery_preview(self, account_id, page_key, ident, **options):
         from teodub.page_schedule_recovery import preview_recovery
-        return preview_recovery(self, account_id, page_key, ident)
+        return preview_recovery(self, account_id, page_key, ident, **options)
 
     def recover_schedule(self, account_id, page_key, ident, due_at, **approval):
         from teodub.page_schedule_recovery import recover
@@ -519,6 +531,10 @@ class PageScheduleStore:
     def recovery_history(self, ident):
         from teodub.page_schedule_recovery import recovery_history
         return recovery_history(self, ident)
+
+    def auto_retries(self, ident):
+        from teodub.page_schedule_recovery import auto_retries
+        return auto_retries(self, ident)
 
     def removal_preview(self, identifiers, account_id, page_key):
         from teodub.page_schedule_removal import preview
@@ -564,6 +580,14 @@ class PageScheduleController:
         self.queue_interrupted = {}
         self.queue_last_observed = None
         self.inspections = {}
+        # 26/11/2026 (owner request, "Hẹn giờ đăng trên Facebook"): schedule id -> the Facebook time it is being sent for right now.
+        # Kept in memory only: a send lost when Tèo stops is never resumed. The row goes the usual way: paused, or "needs checking"
+        # once Chrome was touched.
+        self.fb_runs = {}
+        # 30/11/2026: schedule id -> (reason, clock) of a post that stopped before its Publish click; `tick` gives it a new attempt.
+        # In memory only: a stop Tèo did not see (closed meanwhile) stays "Cần kiểm tra" as before.
+        self.unsent_retries = {}
+        self.facebook = None
         self.closed = False
         # A saved schedule is never authorization to restart a lost browser job.
         for row in self.store.list():
@@ -724,7 +748,30 @@ class PageScheduleController:
                 return True
         return False
 
+    def _facebook_time(self, row):
+        """The Facebook time this attempt was scheduled for (one "Lên lịch" click), or None for a usual post."""
+        at = self.fb_runs.get(row['id'])
+        if at is not None:
+            return at
+        try:
+            review = self.store.activity.post(row['account_id'], row['page_key'], row['post_id']).get('browser_review') or {}
+        except (OSError, ValueError, KeyError):
+            return None
+        at = review.get('scheduled_for') if isinstance(review, dict) else None
+        return float(at) if type(at) in (int, float) else None
+
     def _finish_without_verification(self, row):
+        at = self._facebook_time(row)
+        if at is not None:  # 26/11/2026: scheduled on Facebook. Its numbers are read after its own time (page_schedule_facebook).
+            self.fb_runs.pop(row['id'], None)
+            from teodub.page_schedule_facebook import record_sent, sent_message
+            self.store.update(row['id'], state='submitted', finished_at=row['finished_at'] or now(), message=sent_message(at))
+            try:
+                record_sent(self.store, row, at)
+            except (OSError, ValueError):
+                pass  # The row itself already says it was sent once; only its label stays the plain one.
+            self.release(row['id'])
+            return
         self.store.update(row['id'], state='submitted', finished_at=row['finished_at'] or now(),
             message='Đã gửi một lần tới Facebook. Kiểm tra trạng thái đang tạm tắt; chưa xác minh đã đăng.')
         self.release(row['id'])
@@ -1015,6 +1062,7 @@ class PageScheduleController:
         return results
 
     def pause(self, ident):
+        self.fb_runs.pop(ident, None)
         self.queue_waits.pop(ident, None)
         self.queue_interrupted.pop(ident, None)
         row = self.store.get(ident)
@@ -1028,7 +1076,10 @@ class PageScheduleController:
         if row['state'] not in {'preparing','submitting','verifying'}:
             self.release(ident)
 
-    def fail(self, ident, message):
+    def fail(self, ident, message, *, stopped=False):
+        """`stopped` (30/11/2026): the Chrome step ended with an error (it raised), not with a finished run whose result is
+        unclear. Only such a stop can get Tèo's own new attempt (`_retry_unsent`)."""
+        facebook = self.fb_runs.pop(ident, None) is not None
         row = None
         try:
             row = self.store.get(ident)
@@ -1036,6 +1087,9 @@ class PageScheduleController:
             self.store.update(ident,state='needs_attention',message=str(message)[:10000])
         finally:
             self.release(ident)
+        if stopped and row['state'] in {'preparing', 'submitting'} and not facebook:
+            # 30/11/2026 (owner): looked at from the next tick; only an attempt that never reached Publish is posted again.
+            self.unsent_retries[ident] = (str(message), time.monotonic())
         if row['state'] in RUN_STATES:  # 24/11/2026 (owner): a post that ended unclear or failed has its numbers read all the same.
             hook = getattr(self.owner, 'after_page_ended', None)
             if hook:
@@ -1043,6 +1097,69 @@ class PageScheduleController:
                     hook(row['account_id'], row['page_key'])
                 except Exception:  # Numbers never get in the way of the schedules.
                     pass
+
+    def _retry_unsent_posts(self, clock):
+        for ident, (reason, since) in list(self.unsent_retries.items()):
+            if self._retry_unsent(ident, reason) or clock-since >= AUTO_RETRY_BUSY_SECONDS:
+                self.unsent_retries.pop(ident, None)
+
+    def _retry_unsent(self, ident, reason):
+        """30/11/2026 (owner-approved exception to "no automatic retry"): a video post that stopped before Tèo's Publish click
+        (`page_schedule_recovery._eligible`: no submitting/processing/published event, so Facebook never got it) gets a new
+        attempt AUTO_RETRY_SECONDS later, the same way as "Bỏ lượt cũ và tạo lịch mới…": old draft and events kept, new draft,
+        row armed. The old composer is closed by the publisher at the next post of that account. At most AUTO_RETRY_LIMIT per
+        schedule; a "Hẹn giờ đăng trên Facebook" send, a hand pause or a submitted attempt never qualifies. Returns False only
+        while the schedule's locks are busy (tried again on the next tick); never raises."""
+        from teodub.chrome_errors import brief
+        from teodub.page_schedule_recovery import AUTO_RETRY_LIMIT
+        studio = self.owner.studio
+        if self.closed or any(getattr(studio, flag, False) is True for flag in ('closing', 'closed', 'restart_draining')):
+            return True
+        row = None
+        try:
+            row = self.store.get(ident)
+            if (row['state'] != 'needs_attention' or ident in self.guards or ident in self.active
+                    or not self.store.can_recover_schedule(row)):
+                return True
+            done = len(self.store.auto_retries(ident))
+            if done >= AUTO_RETRY_LIMIT:
+                self.store.update(ident, expected={'needs_attention'}, message=(row['message']+
+                    f' Tèo đã tự đăng lại {done} lần mà vẫn chưa được; kiểm tra Chrome/Facebook rồi bấm '
+                    '"Bỏ lượt cũ và tạo lịch mới…".')[:10000])
+                return True
+            due_at = math.ceil(time.time())+AUTO_RETRY_SECONDS
+            preview = self.store.recovery_preview(row['account_id'], row['page_key'], ident, verify_source=False)
+            self.store.recover_schedule(row['account_id'], row['page_key'], ident, due_at, expected_preview=preview,
+                checked_unpublished=False, closed_composer=False, automatic=dict(reason=reason))
+        except ValueError as exc:
+            if 'đang được một tiến trình khác xử lý' in str(exc):
+                return False
+            self._note_no_retry(ident, row, exc)
+            return True
+        except (OSError, KeyError, TypeError) as exc:
+            self._note_no_retry(ident, row, exc)
+            return True
+        cause = brief(reason)
+        first = re.match(r'.*?[.!?](?=\s|$)', cause)  # Only what happened: the stop's own "không tự gửi lại" is no longer true.
+        note = ('Lượt trước dừng trước khi bấm Đăng (Facebook chưa nhận bài): '+(first.group(0) if first else cause)[:300]+
+                f' Tèo tự đăng lại lúc {display_time(due_at)[11:16]} (lần {done+1}/{AUTO_RETRY_LIMIT}).')
+        try:
+            self.start(ident)
+            self.store.update(ident, expected={'armed'}, message=note)
+        except (OSError, ValueError, RuntimeError) as exc:
+            try:
+                self.store.update(ident, message=note+' Chưa tự bật được lịch: '+str(exc)+' Chọn video rồi bấm "Bật phần đã chọn".')
+            except (OSError, ValueError):
+                pass
+        return True
+
+    def _note_no_retry(self, ident, row, exc):
+        try:
+            if row is not None:
+                self.store.update(ident, expected={'needs_attention'},
+                                  message=(row['message']+' Chưa tự đăng lại được: '+str(exc))[:10000])
+        except (OSError, ValueError):
+            pass
 
     def _numbers_later(self, row):
         """24/11/2026: a post lost mid-way (Tèo closed or crashed) has the account's numbers read when Tèo runs again. Never raises."""
@@ -1090,6 +1207,8 @@ class PageScheduleController:
                 any(review.get(key)!=expected[key] for key in fields) or
                 review.get('body')!=body or review.get('media')!=files):
             raise ValueError('Bản xem trước thực tế không khớp Page, nội dung hoặc tệp đã duyệt; lịch dừng, chưa bấm Đăng.')
+        if review.get('scheduled_for') != self.fb_runs.get(row['id']):
+            raise ValueError('Giờ hẹn trên Facebook trong Chrome không khớp lượt này; lịch dừng, chưa bấm Đăng hay Lên lịch.')
 
     def validate_video(self, row):
         try:
@@ -1118,8 +1237,9 @@ class PageScheduleController:
                      'verify':'Đã gửi — đang nối lại xác minh kết quả; không tải hoặc đăng lại.'}[operation])
         sessions = getattr(self.owner,'sessions',None)
         before = sessions.get(row['account_id']) if isinstance(sessions,dict) else None
+        schedule_at = self.fb_runs.get(row['id']) if operation == 'prepare' else None
         request = self.owner.submit_page_browser(row['account_id'],row['page_key'],row['post_id'],operation,
-                                               request_id=request_id)
+                                               request_id=request_id, **({} if schedule_at is None else dict(schedule_at=schedule_at)))
         if request and isinstance(sessions,dict) and not (before and getattr(before,'pending',False)):
             opened = sessions.get(row['account_id'])
             if opened is not None:
@@ -1273,6 +1393,48 @@ class PageScheduleController:
             self.owner.status.set('Lịch đăng cần kiểm tra: '+str(exc))
             return False
 
+    def _facebook_lead(self):
+        from teodub.page_schedule_facebook import FACEBOOK_LEAD_SECONDS
+        return FACEBOOK_LEAD_SECONDS
+
+    def _facebook_tick(self, clock):
+        """26/11/2026 (owner): "Hẹn giờ đăng trên Facebook" (page_schedule_facebook). It never stops the usual schedules."""
+        try:
+            if self.facebook is None:
+                from teodub.page_schedule_facebook import FacebookScheduler
+                self.facebook = FacebookScheduler(self)
+            self.facebook.tick(clock)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.owner.status.set('Hẹn giờ Facebook cần kiểm tra: '+str(exc))
+
+    def _facebook_clash(self, row):
+        """A due Tèo post that falls on the minute of a post Facebook already holds for the Page.
+
+        It is moved to the Page's next free time. If the Page has no daily times, it is stopped with the reason instead. Returns True
+        when it was moved or stopped."""
+        from teodub.page_schedule_facebook import clash
+        try:
+            at = clash(self.store, row)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        if at is None:
+            return False
+        from teodub.page_schedule_replan import free_slots, page_times
+        times = page_times(self.store.data_dir, row['account_id'], row['page_key'])
+        wall = time.time()
+        try:
+            if not times:
+                raise ValueError('Page chưa có giờ đăng mỗi ngày')
+            others = [item for item in self.store.list(row['account_id'], row['page_key']) if item['id'] != row['id']]
+            stamp = free_slots(times, 1, others, wall, wall)[0]
+            self.store.retime(row['account_id'], row['page_key'], {row['id']: stamp}, {row['id']: row['due_at']},
+                              {row['id']: 'Trùng phút với bài đã hẹn trên Facebook lúc '+display_time(at)+
+                                          '; Tèo dời sang '+display_time(stamp)+' (UTC+7) để không đăng trùng giờ.'})
+        except ValueError as exc:
+            self.fail(row['id'], 'Trùng phút với bài đã hẹn trên Facebook lúc '+display_time(at)+
+                      '; chưa đăng, chưa dời được ('+str(exc)+'). Đổi giờ khác rồi bật lại.')
+        return True
+
     def _apply_dropped_videos(self, clock):
         """Every few seconds: the schedules of videos whose remake failed 3 times are removed, and the next ready video takes the time."""
         if clock-self.dropped_checked < 20:
@@ -1307,9 +1469,11 @@ class PageScheduleController:
         self.last_tick = clock
         try:
             self._observe_queue(clock)
+            self._facebook_tick(clock)
             self._follow_redone_videos(clock)
             self._apply_dropped_videos(clock)
             self._tidy_voice_waits(clock)
+            self._retry_unsent_posts(clock)
             while True:
                 try:
                     ident,error = self.validation.get_nowait()
@@ -1349,7 +1513,7 @@ class PageScheduleController:
                 if row['request_id']:
                     session = self.owner.sessions.get(row['account_id'])
                     reply = session.post_actions.get(row['request_id']) if session else None
-                    if (not result_checks_enabled(self.store.data_dir)
+                    if (not result_checks_enabled(self.store.data_dir) and ident not in self.fb_runs
                             and row['phase'] in {'publish', 'verify'}):
                         post = self.store.activity.post(row['account_id'], row['page_key'], row['post_id'])
                         if self._is_submitted_attempt(row, post):
@@ -1362,7 +1526,7 @@ class PageScheduleController:
                         self.fail(ident,'Không còn phản hồi của phiên Chrome; kiểm tra Page trước, không tự gửi lại.')
                         continue
                     if reply['state']=='error':
-                        self.fail(ident,reply['message'])
+                        self.fail(ident,reply['message'],stopped=True)
                     elif reply['state'] == 'verifying' and row['phase'] in {'publish', 'verify'}:
                         post = self.store.activity.post(row['account_id'], row['page_key'], row['post_id'])
                         if post['state'] != 'processing':
@@ -1384,7 +1548,7 @@ class PageScheduleController:
                             except (OSError,ValueError) as exc:
                                 self.fail(ident,exc)
                         elif (row['phase'] in {'publish', 'verify'} and result.get('verification_paused') is True
-                                and not result_checks_enabled(self.store.data_dir)):
+                                and (not result_checks_enabled(self.store.data_dir) or ident in self.fb_runs)):
                             post = self.store.activity.post(row['account_id'], row['page_key'], row['post_id'])
                             if self._is_submitted_attempt(row, post):
                                 self._finish_without_verification(row)
@@ -1423,24 +1587,41 @@ class PageScheduleController:
                     except (OSError, ValueError) as exc:
                         self.fail(ident, exc)
                     continue
-                if row['state']=='armed' and row['due_at']<=time.time():
+                facebook_at = self.fb_runs.get(ident)
+                if row['state']=='armed' and (row['due_at']<=time.time() or facebook_at is not None):
                     if getattr(self.owner.studio,'restart_draining',False):
                         continue
-                    # Owner 16/11/2026: a video whose new voice is not ready is never posted with the old one.
-                    reason = self._voice_block(row)
-                    if reason:  # 22/11/2026 (owner): still being made again: it waits (armed), posted as soon as it is ready.
-                        self._hold_for_voice(row, reason, clock)
-                        continue
-                    if self._end_voice_wait(row):  # Its new voice came after its time: given the time now, posted from the next look.
-                        continue
-                    if self._shopee_wait(row, time.time()):  # 25/11/2026 (owner): the account's "Mở Shopee" Chrome is open.
-                        continue
-                    try:
-                        if self._wait_for_account(row, time.time(), clock):
+                    if facebook_at is not None:
+                        # 26/11/2026: sent now so Facebook's own "Lên lịch" posts it at its time. Dropped if anything changed.
+                        reason = ('giờ đã đổi' if row['due_at'] != facebook_at else 'đã quá sát giờ'
+                                  if facebook_at < time.time()+self._facebook_lead() else self._voice_block(row))
+                        if reason:
+                            self.fb_runs.pop(ident, None)
+                            self.store.update(ident, expected={'armed'}, message='Chưa hẹn lên Facebook ('+reason+
+                                              '); Tèo tự đăng lịch này như cũ.')
                             continue
-                    except (OSError, ValueError) as exc:
-                        self.fail(ident, exc)
-                        continue
+                    else:
+                        # Owner 16/11/2026: a video whose new voice is not ready is never posted with the old one.
+                        reason = self._voice_block(row)
+                        if reason:  # 22/11/2026 (owner): still being made again: it waits (armed), posted as soon as it is ready.
+                            self._hold_for_voice(row, reason, clock)
+                            continue
+                        if self._end_voice_wait(row):  # Its new voice came after its time: given the time now, posted from the next look.
+                            continue
+                        if self._shopee_wait(row, time.time()):  # 25/11/2026 (owner): the account's "Mở Shopee" Chrome is open.
+                            continue
+                        if self._facebook_clash(row):  # 26/11/2026 (owner): never on the minute of a post Facebook holds.
+                            continue
+                    if facebook_at is not None:
+                        if self._queue_blockers(row):
+                            continue
+                    else:
+                        try:
+                            if self._wait_for_account(row, time.time(), clock):
+                                continue
+                        except (OSError, ValueError) as exc:
+                            self.fail(ident, exc)
+                            continue
                     session = self.owner.sessions.get(row['account_id'])
                     if session and (session.loading_pages or any(x['state'] in {'queued','running'} for x in session.post_actions.values())):
                         continue
@@ -1449,7 +1630,8 @@ class PageScheduleController:
                     try:
                         started_at = time.monotonic()
                         threading.Thread(target=self.validate_video,args=(row,),daemon=True).start()
-                        self.queue_starts[row['account_id']] = dict(id=ident, due_at=row['due_at'], at=started_at)
+                        if facebook_at is None:
+                            self.queue_starts[row['account_id']] = dict(id=ident, due_at=row['due_at'], at=started_at)
                         self.queue_waits.pop(ident, None)
                         self.queue_interrupted.pop(ident, None)
                     except Exception as exc:
@@ -1469,6 +1651,7 @@ class PageScheduleController:
                     and request.get('cancel') is not None):
                 request['cancel'].set()
         self.inspections.clear()
+        self.fb_runs.clear()
         self.queue_waits.clear()
         self.queue_starts.clear()
         self.queue_interrupted.clear()

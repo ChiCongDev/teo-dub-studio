@@ -130,6 +130,12 @@ def open_facebook_browser(profile_dir, *, url=FACEBOOK_HOME, cancel=None, finish
                                           expected_reconcile=command['expected_reconcile'], confirmed_attempt=True)
                     kwargs = dict(cancel=command_cancel, finished=finished,
                                   progress=lambda message: event('post_progress', message), **inspection)
+                    schedule_at = command.get('schedule_at')
+                    if schedule_at is not None:  # 26/11/2026 (owner): "Hẹn giờ đăng trên Facebook", prepare only.
+                        if (fields['operation'] != 'prepare' or isinstance(schedule_at, bool)
+                                or not isinstance(schedule_at, (int, float)) or not math.isfinite(schedule_at)):
+                            raise ValueError('Giờ hẹn trên Facebook không hợp lệ; chưa thao tác bài.')
+                        kwargs['schedule_at'] = float(schedule_at)
                     steps = getattr(publisher, fields['operation']+'_steps', None)
                     if fields['operation'] in {'prepare', 'publish', 'verify'} and inspect.isgeneratorfunction(steps):
                         iterator = steps(context, fields['account_id'], fields['page_key'], fields['post_id'], **kwargs)

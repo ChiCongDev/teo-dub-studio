@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import datetime
 from copy import deepcopy
 from collections import Counter
+import math
 import os
 from pathlib import Path
 import queue
@@ -66,12 +67,17 @@ def posts_today_text(rows, start, end, label_of=None):
     chưa nhận bài"; "Chưa xác minh đã đăng" is ✔; "Đã tạm dừng" is not counted. `label_of(row)` is the table's label of an attempt
     (page_schedule_recovery.attempt_label) or None."""
     from teodub.page_schedule_recovery import STOPPED_BEFORE_PUBLISH, UNVERIFIED
+    from teodub.page_schedule_facebook import POSTED_LABEL, WAITING_LABEL
     counts = [0, 0, 0]
     for row in rows:
         if not start <= float(row['due_at']) < end:
             continue
         special = label_of(row) if label_of else None
-        if special == STOPPED_BEFORE_PUBLISH:
+        if special and special.startswith(WAITING_LABEL):  # 26/11/2026: scheduled on Facebook, its time not reached yet.
+            slot = 2
+        elif special == POSTED_LABEL:
+            slot = 0
+        elif special == STOPPED_BEFORE_PUBLISH:
             slot = 1
         elif special == UNVERIFIED:
             slot = 0
@@ -160,6 +166,9 @@ class FacebookTab(ttk.Frame):
         self.insight_custom = None  # (key, label) of the custom range the owner picked last.
         self.insight_keys = []
         self.insight_note = tk.StringVar(self)
+        self.facebook_schedule_note = tk.StringVar(self)  # 26/11/2026: "Hẹn giờ đăng trên Facebook" for the chosen Page.
+        self.facebook_schedule_window = None
+        self.facebook_note_refreshed = 0.0
         self.build()
         self.update_result_checks_notice()
         self.reload()
@@ -229,6 +238,12 @@ class FacebookTab(ttk.Frame):
         # Owner 25/11/2026: the account's own profile in a plain Chrome at Shopee (shopee_ui; affiliate links).
         self.shopee_button = ttk.Button(browser, text='Mở Shopee', command=self.open_shopee)
         self.shopee_button.pack(side='left', padx=(0, 6))
+        # Owner 24–26/11/2026: the chosen Page's Tèo schedules for N days go to Facebook's own "Lên lịch đăng sau"
+        # (page_schedule_facebook, page_schedule_facebook_ui).
+        self.facebook_schedule_button = ttk.Button(browser, text='Hẹn giờ đăng trên Facebook…', command=self.facebook_schedule_on)
+        self.facebook_schedule_button.pack(side='left', padx=(0, 6))
+        self.facebook_schedule_off_button = ttk.Button(browser, text='Tắt hẹn giờ', command=self.facebook_schedule_off)
+        self.facebook_schedule_off_button.pack(side='left', padx=(0, 6))
         self.business_button = ttk.Button(browser, text='Mở Business Suite', command=self.open_business)
         self.business_button.pack(side='left', padx=(0, 6))
         self.developers_button = ttk.Button(browser, text='Mở Meta Developers', command=self.open_developers)
@@ -240,6 +255,8 @@ class FacebookTab(ttk.Frame):
         notices = ttk.Frame(self)
         notices.grid(row=4, column=0, sticky='ew', pady=(0, 12))
         ttk.Label(notices, textvariable=self.status, wraplength=1020).pack(anchor='w')
+        self.facebook_schedule_label = ttk.Label(notices, textvariable=self.facebook_schedule_note, wraplength=1020)
+        self.facebook_schedule_label.pack(anchor='w', pady=(4, 0))
         self.browser_summary_label = ttk.Label(notices, textvariable=self.browser_summary, wraplength=1020)
         self.browser_summary_label.pack(anchor='w', pady=(4, 0))
         self.bridge_button = ttk.Checkbutton(notices, text='Nhận lệnh quản lý Page từ web',
@@ -327,7 +344,7 @@ class FacebookTab(ttk.Frame):
         self.insight_all_button.pack(side='left')
         ttk.Label(table, textvariable=self.insight_note, wraplength=900).grid(row=5, column=0, columnspan=2, sticky='w', pady=(4, 0))
         self.fill_range_picker()
-        self.tree.bind('<<TreeviewSelect>>', lambda _: self.refresh_buttons())
+        self.tree.bind('<<TreeviewSelect>>', lambda _: (self.refresh_buttons(), self.refresh_facebook_schedule_note()))
         self.tree.bind('<Double-1>', lambda _: self.open_page())
         actions = ttk.Frame(self)
         actions.grid(row=6, column=0, sticky='w', pady=10)
@@ -513,6 +530,28 @@ class FacebookTab(ttk.Frame):
     def open_shopee(self):
         from teodub import shopee_ui
         return shopee_ui.open_shopee(self)
+
+    def facebook_schedule_on(self):
+        from teodub import page_schedule_facebook_ui
+        return page_schedule_facebook_ui.turn_on(self)
+
+    def facebook_schedule_off(self):
+        from teodub import page_schedule_facebook_ui
+        return page_schedule_facebook_ui.turn_off(self)
+
+    def facebook_schedule_notice(self, title, text):
+        """Called by the Facebook scheduler (not enough videos, a block stopped). A window that does not stop Tèo."""
+        if self.destroyed:
+            return None
+        from teodub import page_schedule_facebook_ui
+        window = page_schedule_facebook_ui.notice(self, title, text)
+        self.refresh_facebook_schedule_note()
+        return window
+
+    def refresh_facebook_schedule_note(self):
+        self.facebook_note_refreshed = time.monotonic()
+        from teodub import page_schedule_facebook_ui
+        page_schedule_facebook_ui.refresh_note(self)
 
     def shopee_waiting(self, account_id):
         """Called by the schedule controller while a due post of the account waits for its "Mở Shopee" Chrome."""
@@ -812,7 +851,9 @@ class FacebookTab(ttk.Frame):
             grouped = {}
             for row in store.list():
                 grouped.setdefault((row['account_id'], row['page_key']), []).append(row)
-            return {key: posts_today_text(rows, start, start+86400, lambda row: attempt_label(store, row))
+            from teodub.page_schedule_facebook import label as facebook_label
+            return {key: posts_today_text(rows, start, start+86400,
+                                          lambda row: facebook_label(store, row) or attempt_label(store, row))
                     for key, rows in grouped.items()}
         except Exception:
             return {}
@@ -1450,7 +1491,7 @@ class FacebookTab(ttk.Frame):
         return True
 
     def submit_page_browser(self, account_id, page_key, post_id, operation, *, request_id=None,
-                            result_url='', expected_reconcile=None, confirmed_attempt=False):
+                            result_url='', expected_reconcile=None, confirmed_attempt=False, schedule_at=None):
         """Queue one scoped action; no credential access or posting in the Tk thread."""
         if self.destroyed or self.studio.closing or self.studio.closed or getattr(self.studio,'restart_draining',False):
             self.status.set('Tèo đang đóng; lịch và bài đã lưu được giữ.')
@@ -1468,6 +1509,12 @@ class FacebookTab(ttk.Frame):
             post = activity.post(account_id, page_key, post_id)
             if post.get('delivery_mode', 'api') != 'browser':
                 raise ValueError('Bài này đang dùng API Meta; lưu cách đăng Trình duyệt web trước.')
+            schedule = {}
+            if schedule_at is not None:  # 26/11/2026 (owner): "Hẹn giờ đăng trên Facebook" (page_schedule_facebook).
+                if (operation != 'prepare' or isinstance(schedule_at, bool) or not isinstance(schedule_at, (int, float))
+                        or not math.isfinite(schedule_at) or post.get('kind') != 'video'):
+                    raise ValueError('Giờ hẹn trên Facebook chỉ dùng khi chuẩn bị một video; chưa gửi vào Chrome.')
+                schedule['schedule_at'] = float(schedule_at)
             inspection = {}
             if operation == 'inspect_result':
                 if (not isinstance(result_url, str) or not isinstance(expected_reconcile, dict)
@@ -1525,7 +1572,7 @@ class FacebookTab(ttk.Frame):
                 del session.post_actions[old]
             session.commands.put(dict(action='page_post',operation=operation,request_id=request_id,
                 data_dir=str(self.studio.data_dir),account_id=account_id,page_key=page_key,post_id=post_id,
-                cancel_request=request_cancel,expires_at=deadline, **inspection))
+                cancel_request=request_cancel,expires_at=deadline, **inspection, **schedule))
             self.status.set(message)
             return request_id
         except (OSError, ValueError) as exc:
@@ -1566,6 +1613,11 @@ class FacebookTab(ttk.Frame):
         self.delete_account_button.configure(state='normal' if ready and not self.studio.closed and self.account_id
                                              else 'disabled')
         self.shopee_button.configure(state='normal' if manual else 'disabled')  # Refusals are explained in a box (shopee_ui).
+        chosen = self.selected_page()
+        self.facebook_schedule_button.configure(state='normal' if manual and chosen is not None else 'disabled')
+        from teodub import page_schedule_facebook_ui
+        self.facebook_schedule_off_button.configure(
+            state='normal' if manual and chosen is not None and page_schedule_facebook_ui.enabled(self, chosen) else 'disabled')
         self.facebook_button.configure(state='normal' if usable and not self.studio.closing else 'disabled')
         load_usable = (manual and not (session and session.pending and
             (session.loading_pages or session.finished.is_set() or session.cancel.is_set()
@@ -1615,6 +1667,8 @@ class FacebookTab(ttk.Frame):
         if time.monotonic()-self.posts_refreshed >= POSTS_REFRESH_SECONDS:
             self.posts_refreshed = time.monotonic()
             self.refresh_posts_today()
+        if time.monotonic()-self.facebook_note_refreshed >= 2:
+            self.refresh_facebook_schedule_note()
         for account_id, session in self.sessions.items():
             while True:
                 try:

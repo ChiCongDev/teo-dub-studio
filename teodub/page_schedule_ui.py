@@ -617,6 +617,10 @@ class PageSchedulePanel(ttk.Frame):
         return row
 
     def row_state_label(self, row):
+        from teodub.page_schedule_facebook import label as facebook_label
+        held = facebook_label(self.store, row)  # 26/11/2026: "Đã hẹn trên Facebook — đăng lúc …", then "Đã đăng (lịch Facebook)".
+        if held:
+            return held
         label = STATE_LABELS.get(row['state'], row['state'])
         if row['state'] == 'submitted':
             return 'Đã gửi — chưa xác minh'
@@ -679,7 +683,11 @@ class PageSchedulePanel(ttk.Frame):
                 'Kết quả: ' + result)
             if row['state'] == 'verifying':
                 self.summary.set(self.summary.get()+'\nĐã thực hiện thao tác Đăng; chưa xác nhận bài đã xuất hiện. Các bài khác đến giờ vẫn được xử lý.')
-            if row['state'] == 'submitted':
+            from teodub.page_schedule_facebook import held as facebook_held
+            if facebook_held(self.store, row) is not None:
+                self.summary.set(self.summary.get()+'\nĐã hẹn trên Facebook: Facebook tự đăng đúng giờ, kể cả khi máy tắt. Muốn đổi hoặc hủy, '
+                                 'vào Facebook → Nội dung đã lên lịch; xóa trong Tèo không xóa trên Facebook.')
+            elif row['state'] == 'submitted':
                 self.summary.set(self.summary.get()+'\nĐã tạm dừng kiểm tra trạng thái sau khi gửi. Các bài tiếp theo vẫn chạy; lượt này không tự gửi lại.')
             if self.row_state_label(row) == 'Dừng trước khi bấm Đăng — Facebook chưa nhận bài':
                 self.summary.set(self.summary.get()+'\nTèo dừng ở bước kiểm tra cuối và chưa bấm Đăng. Kiểm tra Facebook chưa có bài rồi dùng '
@@ -760,6 +768,11 @@ class PageSchedulePanel(ttk.Frame):
                 'Tệp video trên máy, caption, lịch sử và bài đã đăng trên Facebook vẫn được giữ. '
                 'Bạn có thể xem lại bằng “Hiện video đã xóa”. '
                 'Xóa khỏi danh sách không tự đăng lại video.')
+            from teodub.page_schedule_facebook import held as facebook_held
+            waiting = [item for item in previews if (facebook_held(self.store, item['schedule']) or 0) > time.time()]
+            if waiting:  # 26/11/2026 (owner): deleting in Tèo does not delete what Facebook holds.
+                description += ('\n\n⚠ '+str(len(waiting))+' video trong số này ĐÃ HẸN TRÊN FACEBOOK: xóa trong Tèo KHÔNG hủy được bài trên '
+                                'Facebook, tới giờ Facebook vẫn đăng. Muốn hủy, vào Facebook → Nội dung đã lên lịch.')
             if not messagebox.askyesno('Xóa video khỏi danh sách Tèo', description, parent=self.winfo_toplevel()):
                 return
             if self.closed or (account_id, page_key) != (self.manager.account_id, self.manager.page_key):

@@ -17,6 +17,9 @@ def brief(text):
     timeout = re.search(r'Timeout ([0-9]+)ms exceeded', first)
     if 'intercepts pointer events' in log:
         core = 'Chrome chưa bấm được: nút trên Facebook đang bị một ô/thanh thông báo của Facebook che.'
+    elif timeout and first.startswith('Page.goto:'):
+        # 26/11/2026: opening a page that never finished loading is not a button that was not ready.
+        core = 'Trang Facebook chưa tải xong sau %g giây.' % (int(timeout.group(1))/1000)
     elif timeout:
         core = 'Chrome chờ %g giây mà nút/ô trên Facebook chưa sẵn sàng.' % (int(timeout.group(1))/1000)
     else:

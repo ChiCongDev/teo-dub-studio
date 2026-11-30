@@ -8,7 +8,7 @@ Other layouts stop for manual inspection.
 """
 from copy import deepcopy
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import math
 from pathlib import Path
 import re
@@ -28,6 +28,59 @@ from teodub.pipeline import _job_lock
 CREATE_NAMES = re.compile(r'^(Create post|Create a post|Tạo bài viết)$', re.I)
 PUBLISH_NAMES = re.compile(r'^(Post|Publish|Đăng|Đăng bài)$', re.I)
 NEXT_NAMES = re.compile(r'^(Next|Tiếp)$', re.I)
+# 26/11/2026 (owner): "Hẹn giờ đăng trên Facebook". Seen live on 26/11 on the Reel settings screen (Page Demo 23-10, English Chrome):
+# - the button "Scheduling options / Publish now" opens a panel;
+# - the panel has the radios PUBLISH_NOW and SCHEDULE_FOR_LATER;
+# - a Date combobox (typing is ignored; a calendar of gridcells such as "Friday, November 27, 2026", plus "Next Month");
+# - a Time combobox (typing is ignored; a listbox of 5-minute options such as "11:00 AM");
+# - "Done". After it, the line reads e.g. "Tomorrow at 11:00 AM" and the final button reads "Schedule".
+# Facebook allowed today up to today + 29 days, and today's earliest choice was about 35 minutes ahead.
+SCHEDULE_NAMES = re.compile(r'^(Schedule|Lên lịch)$', re.I)
+SCHEDULING_OPTIONS_NAMES = re.compile(r'^(Scheduling options|Lựa chọn lịch đăng|Tùy chọn lịch đăng|Tùy chọn lên lịch)(\s|$)', re.I)
+DONE_NAMES = re.compile(r'^(Done|Xong)$', re.I)
+NEXT_MONTH_NAMES = re.compile(r'^(Next Month|Tháng sau|Tháng tới)$', re.I)
+PUBLISH_NOW_TEXT = re.compile(r'Publish now|Đăng ngay', re.I)
+SCHEDULE_MIN_LEAD_SECONDS = 30*60  # A Facebook time closer than this is refused before anything is touched.
+SCHEDULE_MAX_DAYS = 28
+SCHEDULE_PANEL_SECONDS = 15
+SCHEDULE_ACCEPT_SECONDS = 45  # After the one "Lên lịch" click, Facebook closes the composer once it has taken the time.
+_MONTHS = {name: number for number, name in enumerate(
+    ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'), 1)}
+_MONTHS.update({name[:3]: number for name, number in list(_MONTHS.items())})
+
+
+def _shown_date(text):
+    """The date in Facebook's date field or a calendar cell, or None.
+
+    Reads 'Nov 27, 2026', 'Friday, November 27, 2026', '27 tháng 11, 2026', 'Thứ Sáu, 27 tháng 11 năm 2026' and '27/11/2026'."""
+    text = ' '.join(str(text or '').replace('\u202f', ' ').split()).lower()
+    found = None
+    for match in re.finditer(r'\b([a-z]{3,9})\.? (\d{1,2}),? (\d{4})\b', text):
+        if match[1] in _MONTHS:
+            found = (int(match[3]), _MONTHS[match[1]], int(match[2]))
+            break
+    if found is None:
+        match = re.search(r'\b(\d{1,2}) tháng (\d{1,2})(?:,| năm)? (\d{4})\b', text) or re.search(r'\b(\d{1,2})/(\d{1,2})/(\d{4})\b', text)
+        if match:
+            found = (int(match[3]), int(match[2]), int(match[1]))
+    try:
+        return date(*found) if found else None
+    except ValueError:
+        return None
+
+
+def _shown_clock(text):
+    """(hour, minute) on a 24-hour clock from '11:00 AM', '11:00\u202fPM', '23:05', '11:00 SA' or '11:00 CH'; None if unreadable."""
+    text = ' '.join(str(text or '').replace('\u202f', ' ').split()).upper()
+    match = re.search(r'\b(\d{1,2}):(\d{2})(?:\s*(AM|PM|SA|CH)\b)?', text)
+    if not match:
+        return None
+    hour, minute = int(match[1]), int(match[2])
+    if match[3]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12+(12 if match[3] in ('PM', 'CH') else 0)
+    return (hour, minute) if hour <= 23 and minute <= 59 else None
 REEL_EDIT_NAMES = re.compile(r'^(Edit reel|Chỉnh sửa thước phim)$', re.I)
 REEL_SETTINGS_NAMES = re.compile(r'^(Reel settings|Cài đặt thước phim)$', re.I)
 POST_SETTINGS_NAMES = re.compile(r'^(Post settings|Cài đặt bài viết)$', re.I)
@@ -47,6 +100,8 @@ _HOSTS = {'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.co
 INSPECT_RESULT_WAIT_SECONDS = 20
 OPENER_WAIT_SECONDS = 20  # 02/11/2026: how long the Page's "Tạo bài viết" button is waited for before looking for "Chuyển ngay".
 PAGE_READY_SECONDS = 30  # 02/11/2026: was 12; the Page name/header of a slow Facebook page.
+PAGE_OPEN_SECONDS = 45  # Opening the Page in the post's own new tab (each try).
+PAGE_OPEN_TRIES = 2  # 26/11/2026 owner (third PC, Love Sashimi 25/11 19:00): a Page that did not load in time is opened once more.
 REEL_WAIT_SECONDS = 30  # 02/11/2026: was 20; each reel wizard step.
 REEL_NEXT_CLICK_SECONDS = 30  # 02/11/2026: was 5; Facebook's overlay (a notice bar) can cover "Tiếp" for a while.
 # 22/11/2026: the same bar covered the final "Đăng" at 17:20 on 21/11 (it waited 5 s). Waited for, read only; never clicked under it.
@@ -788,14 +843,14 @@ class BrowserPagePublisher:
             except Exception:
                 time.sleep(0.5)
 
-    def _pause_result_verification(self, account_id, page_key, post_id):
+    def _pause_result_verification(self, account_id, page_key, post_id, message=None):
         """Keep the one-click record without claiming a Facebook publication."""
         post = self.store.post(account_id, page_key, post_id)
         if post['state'] == 'published':
             return post
         if post['state'] in {'processing', 'unknown'}:
             post = self.store.transition(account_id, page_key, post_id, 'unknown',
-                'Đã gửi — chưa xác minh. Kiểm tra trạng thái đang tạm tắt; không tự gửi lại.',
+                message or 'Đã gửi — chưa xác minh. Kiểm tra trạng thái đang tạm tắt; không tự gửi lại.',
                 expected={'processing', 'unknown'})
         return dict(post, verification_paused=True)
 
@@ -844,9 +899,26 @@ class BrowserPagePublisher:
         return (post['state'] in {'unknown', 'published'} and isinstance(submitted, (int, float))
                 and not isinstance(submitted, bool) and wall_time()-submitted >= FINISHED_TAB_SECONDS)
 
+    def _attempt_unsent(self, entry):
+        """30/11/2026 (owner, F2 PC 29/11): the attempt is over and Tèo never clicked Publish (or Lên lịch) in it. Its composer holds
+        only Tèo's own copy of a draft that stays saved in Tèo, so closing that tab loses nothing and sends nothing. A Publish
+        click always leaves a 'submitting' event first; a post still being prepared or awaiting its click is not over."""
+        _, account_id, page_key, post_id = entry['key']
+        try:
+            post = self.store.post(account_id, page_key, post_id)
+            events = self.store.events(account_id, page_key, post_id)
+        except (KeyError, ValueError, OSError):
+            return False
+        return (post['browser_finish_mode'] == 'tool'
+                and (post['attempt'] != entry['attempt'] or post['state'] in {'failed', 'unknown'})
+                and not (post.get('browser_tracking') or {}).get('submitted_at')
+                and not any(event['state'] in {'submitting', 'processing', 'published'} for event in events))
+
     def _close_finished_tabs(self, context):
-        """Close earlier attempts' own tabs that are done. A tab that shows an editor (someone may be writing
-        there), does not answer, or belongs to an unfinished or uncertain attempt stays open."""
+        """Close earlier attempts' own tabs that are done. A tab that does not answer, or belongs to an unfinished or uncertain
+        attempt stays open. One showing an editor stays open too (someone may be writing there), except (owner 30/11/2026) the
+        composer of Tèo's own attempt that stopped before its Publish click: on 29/11 such a composer held the account and the
+        next Page's post (5 minutes later, same account) could not switch Page."""
         from teodub.facebook_page_identity import open_editor
         store = str(self.store.path.resolve())
         kept = []
@@ -855,7 +927,15 @@ class BrowserPagePublisher:
             try:
                 if tab.is_closed():
                     continue
-                if entry['key'][0] != store or not self._attempt_finished(entry) or open_editor(tab) is not False:
+                if entry['key'][0] != store:
+                    kept.append(entry)
+                    continue
+                unsent = self._attempt_unsent(entry)
+                if not (unsent or self._attempt_finished(entry)):
+                    kept.append(entry)
+                    continue
+                editor = open_editor(tab)
+                if editor is None or (editor and not unsent):
                     kept.append(entry)
                     continue
                 tab.close()
@@ -1404,6 +1484,152 @@ class BrowserPagePublisher:
                 # Re-observe both stages; do not click/reopen/reupload anything.
                 tab.wait_for_timeout(100)
 
+    def _schedule_panel(self, tab, *, cancel=None, finished=None):
+        """The open "Lựa chọn lịch đăng" panel: (its dialog, the "Lên lịch đăng sau" radio). Read only."""
+        deadline = time.monotonic()+SCHEDULE_PANEL_SECONDS
+        while True:
+            self._cancel(cancel, finished)
+            radios = tab.locator('input[type="radio"][value="SCHEDULE_FOR_LATER"]')
+            visible = [radios.nth(i) for i in range(radios.count()) if radios.nth(i).is_visible()]
+            if len(visible) == 1:
+                return visible[0].locator('xpath=ancestor::*[@role="dialog"][1]'), visible[0]
+            if time.monotonic() >= deadline:
+                raise ValueError('Không thấy đúng một lựa chọn "Lên lịch đăng sau" của Facebook; chưa hẹn, chưa bấm Đăng.')
+            tab.wait_for_timeout(200)
+
+    @staticmethod
+    def _schedule_fields(panel):
+        """(date field, time field) of the panel, read by their shown values; anything else stops."""
+        fields = panel.locator('input[role="combobox"]')
+        dates, clocks = [], []
+        for i in range(fields.count()):
+            field = fields.nth(i)
+            if not field.is_visible():
+                continue
+            value = field.input_value()
+            if _shown_date(value):
+                dates.append(field)
+            elif _shown_clock(value):
+                clocks.append(field)
+        if len(dates) != 1 or len(clocks) != 1:
+            raise ValueError(f'Không xác định đúng ô Ngày và ô Giờ của Facebook ({len(dates)} ô ngày, {len(clocks)} ô giờ); chưa hẹn.')
+        return dates[0], clocks[0]
+
+    def _pick_day(self, tab, day, *, cancel=None, finished=None):
+        """Click `day` in Facebook's open calendar, going forward month by month (at most 3 months)."""
+        for _ in range(4):
+            self._cancel(cancel, finished)
+            cells = tab.get_by_role('gridcell')
+            shown = []
+            for i in range(cells.count()):
+                cell = cells.nth(i)
+                if not cell.is_visible():
+                    continue
+                seen = _shown_date(cell.get_attribute('aria-label') or '') or _shown_date((cell.inner_text() or '').split('\n')[0])
+                if seen is None:
+                    continue
+                shown.append(seen)
+                if seen == day:
+                    if cell.get_attribute('aria-disabled') == 'true':
+                        raise ValueError(f'Facebook không cho chọn ngày {day:%d/%m/%Y} (ngoài khoảng được hẹn); chưa hẹn.')
+                    cell.click(timeout=5000)
+                    return
+            if not shown or max(shown) >= day:
+                raise ValueError(f'Không tìm thấy ngày {day:%d/%m/%Y} trong lịch của Facebook; chưa hẹn.')
+            _one_visible(tab.get_by_role('button', name=NEXT_MONTH_NAMES), 'nút Tháng sau trong lịch của Facebook').click(timeout=5000)
+            tab.wait_for_timeout(300)
+        raise ValueError(f'Ngày {day:%d/%m/%Y} quá xa trong lịch của Facebook; chưa hẹn.')
+
+    def _pick_clock(self, tab, wanted, *, cancel=None, finished=None):
+        """Click the option `wanted` (hour, minute) in Facebook's open time list."""
+        self._cancel(cancel, finished)
+        lists = tab.get_by_role('listbox')
+        visible = [lists.nth(i) for i in range(lists.count()) if lists.nth(i).is_visible()]
+        if len(visible) != 1:
+            raise ValueError('Không mở được danh sách giờ của Facebook; chưa hẹn.')
+        texts = visible[0].evaluate("e => [...e.querySelectorAll('[role=option]')].map(o => o.innerText || o.textContent || '')")
+        matches = [i for i, text in enumerate(texts) if _shown_clock(text) == wanted]
+        if len(matches) != 1:
+            raise ValueError('Facebook không có giờ %02d:%02d trong danh sách (chỉ có giờ tròn 5 phút); chưa hẹn.' % wanted)
+        option = visible[0].get_by_role('option').nth(matches[0])
+        option.scroll_into_view_if_needed(timeout=5000)
+        option.click(timeout=5000)
+
+    def _schedule_summary(self, dialog):
+        button = _one_visible(dialog.get_by_role('button', name=SCHEDULING_OPTIONS_NAMES), 'nút Lựa chọn lịch đăng')
+        return ' '.join((button.inner_text() or '').replace('\u202f', ' ').split())
+
+    def _choose_schedule(self, tab, target, dialog, data, schedule_at, *, cancel=None, finished=None, progress=None):
+        """26/11/2026 (owner): on the Reel settings screen, set Facebook's own "Lên lịch đăng sau" to `schedule_at` and read it back.
+
+        The time uses the PC's clock, which is what Facebook uses. Only the panel's own controls are touched: the options button, the
+        radio, the date and time pickers, and "Done". The final button is never clicked here, and anything unexpected stops before it.
+        Returns (dialog, data, summary line)."""
+        when = datetime.fromtimestamp(float(schedule_at))
+        if when.minute % 5 or when.second:
+            raise ValueError(f'Facebook chỉ cho hẹn giờ tròn 5 phút; giờ {when:%H:%M} không hẹn được. Chưa hẹn, chưa bấm Đăng.')
+        if progress:
+            progress(f'Đang chọn "Lên lịch đăng sau" trên Facebook: {when:%H:%M %d/%m/%Y}. Chưa bấm Lên lịch…')
+        preview = data['videos']
+        retained = {key: data[key] for key in ('identity', 'files', 'preview_count')}
+        self._cancel(cancel, finished)
+        _one_visible(dialog.get_by_role('button', name=SCHEDULING_OPTIONS_NAMES), 'nút Lựa chọn lịch đăng').click(timeout=10000)
+        panel, radio = self._schedule_panel(tab, cancel=cancel, finished=finished)
+        if not radio.is_checked():
+            self._cancel(cancel, finished)
+            radio.click(timeout=5000)
+        deadline = time.monotonic()+SCHEDULE_PANEL_SECONDS
+        while not radio.is_checked():
+            if time.monotonic() >= deadline:
+                raise ValueError('Chưa chọn được "Lên lịch đăng sau" của Facebook; chưa hẹn, chưa bấm Đăng.')
+            tab.wait_for_timeout(200)
+        date_field, clock_field = self._schedule_fields(panel)
+        if _shown_date(date_field.input_value()) != when.date():
+            self._cancel(cancel, finished)
+            date_field.click(timeout=5000)
+            tab.wait_for_timeout(500)
+            self._pick_day(tab, when.date(), cancel=cancel, finished=finished)
+            tab.wait_for_timeout(500)
+        if _shown_date(date_field.input_value()) != when.date():
+            raise ValueError(f'Ô Ngày của Facebook hiện "{date_field.input_value()}", không phải {when:%d/%m/%Y}; chưa hẹn.')
+        if _shown_clock(clock_field.input_value()) != (when.hour, when.minute):
+            self._cancel(cancel, finished)
+            clock_field.click(timeout=5000)
+            tab.wait_for_timeout(500)
+            self._pick_clock(tab, (when.hour, when.minute), cancel=cancel, finished=finished)
+            tab.wait_for_timeout(500)
+        if _shown_clock(clock_field.input_value()) != (when.hour, when.minute):
+            raise ValueError(f'Ô Giờ của Facebook hiện "{clock_field.input_value()}", không phải {when:%H:%M}; chưa hẹn.')
+        if _shown_date(date_field.input_value()) != when.date():  # Choosing the time must not have moved the date.
+            raise ValueError('Ngày hẹn của Facebook đã đổi khi chọn giờ; chưa hẹn.')
+        self._cancel(cancel, finished)
+        _one_visible(panel.get_by_role('button', name=DONE_NAMES), 'nút Xong của Lựa chọn lịch đăng').click(timeout=5000)
+        self._wait_reel(tab, target, REEL_SETTINGS_NAMES, preview, cancel=cancel, finished=finished)
+        final, after = self._observe_reel(tab, target, REEL_SETTINGS_NAMES, preview)
+        after.update(retained)
+        summary = self._schedule_summary(final)
+        if PUBLISH_NOW_TEXT.search(summary) or _shown_clock(summary) != (when.hour, when.minute):
+            raise ValueError(f'Facebook chưa hiện đúng giờ hẹn ({summary or "không đọc được"}); chưa bấm Lên lịch.')
+        return final, after, summary
+
+    def _schedule_taken(self, tab, *, cancel=None, finished=None, progress=None):
+        """Read only, after the one "Lên lịch" click: True once Facebook closed the Reel settings screen.
+
+        Facebook's "add a Call Now button" prompt is answered "Not now" on the way. Nothing else is clicked."""
+        deadline = time.monotonic()+SCHEDULE_ACCEPT_SECONDS
+        while time.monotonic() < deadline:
+            self._cancel(cancel, finished)
+            self._dismiss_call_prompt(tab, cancel, finished, progress, seconds=0)
+            try:
+                headings = tab.get_by_role('heading', name=REEL_SETTINGS_NAMES)
+                if not any(headings.nth(i).is_visible() for i in range(headings.count())):
+                    return True
+            except Exception as exc:
+                if not _navigation_interrupted(exc):
+                    raise
+            tab.wait_for_timeout(500)
+        return False
+
     def review(self, account_id, page_key, post_id):
         post = self.store.post(account_id, page_key, post_id)
         if post['delivery_mode'] != 'browser' or not post['browser_review']:
@@ -1490,6 +1716,27 @@ class BrowserPagePublisher:
                 return []
             tab.wait_for_timeout(250)
 
+    def _open_page(self, tab, target, *, cancel=None, finished=None, progress=None):
+        """Open the Page in the post's own new tab. Nothing is chosen or typed yet, so a Page Facebook does not load within
+        PAGE_OPEN_SECONDS is opened again (PAGE_OPEN_TRIES in all). Any other failure is raised as before."""
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
+        for tried in range(1, PAGE_OPEN_TRIES+1):
+            try:
+                tab.goto(target['url'], wait_until='domcontentloaded', timeout=PAGE_OPEN_SECONDS*1000)
+                return
+            except PlaywrightTimeout as exc:
+                if tried == PAGE_OPEN_TRIES:
+                    raise ValueError(f'Trang Page chưa tải xong sau {PAGE_OPEN_TRIES} lần mở (mỗi lần {PAGE_OPEN_SECONDS} giây); '
+                                     'chưa nhập hoặc đăng bài. Kiểm tra mạng rồi tạo lịch mới cho video này.') from exc
+            self._cancel(cancel, finished)
+            if progress:
+                progress(f'Trang Page tải chậm (quá {PAGE_OPEN_SECONDS} giây); Tèo mở lại trang một lần…')
+            try:
+                # Ends the unfinished load first: Chrome drops a second load of the same address while the first is pending.
+                tab.goto('about:blank', timeout=10000)
+            except Exception:
+                pass  # The next opening reports any real problem.
+
     def _open_composer(self, tab, target, *, cancel=None, finished=None):
         from teodub.facebook_page_identity import PROFILE_NAMES, _reloading, ensure_page_actor
         main = self._page_ready(tab, target, cancel=cancel, finished=finished)
@@ -1539,8 +1786,8 @@ class BrowserPagePublisher:
         opener.click(timeout=5000)
         return self._wait_composer(tab, target, cancel=cancel, finished=finished)
 
-    def prepare(self, context, account_id, page_key, post_id, *, cancel=None, finished=None, progress=None):
-        return self._run_steps(self.prepare_steps(context, account_id, page_key, post_id,
+    def prepare(self, context, account_id, page_key, post_id, *, cancel=None, finished=None, progress=None, schedule_at=None):
+        return self._run_steps(self.prepare_steps(context, account_id, page_key, post_id, schedule_at=schedule_at,
             cancel=cancel, finished=finished, progress=progress))
 
     @staticmethod
@@ -1552,7 +1799,11 @@ class BrowserPagePublisher:
             except StopIteration as done:
                 return done.value
 
-    def prepare_steps(self, context, account_id, page_key, post_id, *, cancel=None, finished=None, progress=None):
+    def prepare_steps(self, context, account_id, page_key, post_id, *, cancel=None, finished=None, progress=None, schedule_at=None):
+        if schedule_at is not None:  # 26/11/2026: refused before anything is touched when Facebook could not take the time.
+            if (isinstance(schedule_at, bool) or not isinstance(schedule_at, (int, float)) or not math.isfinite(schedule_at)
+                    or not wall_time()+SCHEDULE_MIN_LEAD_SECONDS <= schedule_at <= wall_time()+SCHEDULE_MAX_DAYS*86400):
+                raise ValueError('Giờ hẹn trên Facebook phải cách bây giờ ít nhất 30 phút và không quá 28 ngày; chưa thao tác bài.')
         with self._lock(account_id, page_key, post_id):
             post, target = self._post_target(account_id, page_key, post_id)
             if post['state'] == 'review':
@@ -1583,7 +1834,7 @@ class BrowserPagePublisher:
                 self._close_finished_tabs(context)
                 tab = context.new_page()
                 self._remember_tab(context, tab, account_id, page_key, post_id, attempt)
-                tab.goto(target['url'], wait_until='domcontentloaded', timeout=45000)
+                self._open_page(tab, target, cancel=cancel, finished=finished, progress=progress)
                 tab.bring_to_front()
                 self._cancel(cancel, finished)
                 self._safe_page(tab, target)
@@ -1713,8 +1964,21 @@ class BrowserPagePublisher:
                     dialog, data = self._advance_text(tab, target, dialog, data, post,
                         cancel=cancel, finished=finished)
                     post_settings = True
-                # All supported types end at the same single, unambiguous final button.
-                button = _one_visible(dialog.get_by_role('button', name=PUBLISH_NAMES), 'nút Đăng cuối cùng trong hộp bài viết')
+                schedule_summary = ''
+                if schedule_at is not None:
+                    if not reel or post['kind'] != 'video':
+                        raise ValueError('Hẹn giờ trên Facebook chỉ dùng cho video thước phim; chưa hẹn, chưa bấm Đăng.')
+                    dialog, data, schedule_summary = self._choose_schedule(tab, target, dialog, data, schedule_at,
+                        cancel=cancel, finished=finished, progress=progress)
+                    if not _same_body(data['body'], post['body']):
+                        raise ValueError('Lời thước phim khác bản nháp sau khi chọn lịch; chưa bấm Lên lịch.')
+                    now_buttons = dialog.get_by_role('button', name=PUBLISH_NAMES)
+                    if any(now_buttons.nth(i).is_visible() for i in range(now_buttons.count())):
+                        raise ValueError('Facebook vẫn hiện nút Đăng ngay sau khi chọn lịch; chưa bấm gì.')
+                    button = _one_visible(dialog.get_by_role('button', name=SCHEDULE_NAMES), 'nút Lên lịch cuối cùng trong hộp bài viết')
+                else:
+                    # All supported types end at the same single, unambiguous final button.
+                    button = _one_visible(dialog.get_by_role('button', name=PUBLISH_NAMES), 'nút Đăng cuối cùng trong hộp bài viết')
                 if not button.is_enabled():
                     raise ValueError('Nút Đăng chưa sẵn sàng; video có thể cần bước khác. Tèo dừng để bạn kiểm tra thủ công.')
                 self._cancel(cancel, finished)
@@ -1727,6 +1991,9 @@ class BrowserPagePublisher:
                         attachment_count=len(data['files']), preview_count=data['preview_count']))
                 if post['kind'] == 'video':
                     snapshot['composer']['video_preview'] = deepcopy(data['videos'])
+                if schedule_at is not None:  # 26/11/2026: the publish step clicks "Lên lịch" for exactly this time.
+                    snapshot['scheduled_for'] = float(schedule_at)
+                    snapshot['composer']['schedule_summary'] = schedule_summary
                 if reel:
                     snapshot['composer'].update(layout='reel_settings', video_preview=data['videos'])
                     if data.get('preview_observation'):
@@ -1736,7 +2003,9 @@ class BrowserPagePublisher:
                 result = self.store.save_browser_review(account_id, page_key, post_id, snapshot)
                 self._bindings(context)[self._key(account_id, page_key, post_id)] = dict(tab=tab, snapshot=deepcopy(snapshot))
                 if progress:
-                    progress('Đã tự đối chiếu đúng Page, nội dung và video; sẵn sàng đăng.' if post['browser_finish_mode'] == 'tool'
+                    progress(('Đã chọn giờ hẹn trên Facebook và đối chiếu đúng Page, nội dung, video; sẵn sàng bấm Lên lịch.'
+                              if schedule_at is not None else 'Đã tự đối chiếu đúng Page, nội dung và video; sẵn sàng đăng.')
+                        if post['browser_finish_mode'] == 'tool'
                         else 'Đã lưu bản xem trước thực tế. Chrome giữ hộp bài viết mở để bạn bấm Đăng.')
                 return result
             except BaseException as exc:
@@ -1772,7 +2041,7 @@ class BrowserPagePublisher:
                 binding = self._bindings(context).get(self._key(account_id, page_key, post_id))
                 if binding and getattr(binding['tab'], '_teodub_page_actor', None):
                     from teodub.facebook_page_identity import verify_page_actor
-                    verify_page_actor(context, target, cancel=cancel, finished=finished)
+                    verify_page_actor(context, target, cancel=cancel, finished=finished, progress=progress)
                 tab, _ = self._existing(context, account_id, page_key, post_id, post, target)
                 tab.bring_to_front()
                 if post['browser_review']['composer'].get('layout') == 'reel_settings':
@@ -1781,7 +2050,22 @@ class BrowserPagePublisher:
                     dialog, _ = self._observe_post_settings(tab, target, post['browser_review'])
                 else:
                     dialog = self._dialog(tab)
-                button = _one_visible(dialog.get_by_role('button', name=PUBLISH_NAMES), 'nút Đăng cuối cùng')
+                scheduled_for = post['browser_review'].get('scheduled_for')
+                if scheduled_for is not None:  # 26/11/2026: Facebook's own schedule, prepared and read back at this exact time.
+                    when = datetime.fromtimestamp(float(scheduled_for))
+                    if post['browser_review']['composer'].get('layout') != 'reel_settings':
+                        raise ValueError('Bản hẹn giờ Facebook không ở màn hình Cài đặt thước phim; chưa bấm Lên lịch.')
+                    if float(scheduled_for) < wall_time()+SCHEDULE_MIN_LEAD_SECONDS:
+                        raise ValueError('Giờ hẹn đã quá sát (Facebook cần hẹn trước khoảng 35 phút); chưa bấm Lên lịch.')
+                    summary = self._schedule_summary(dialog)
+                    if PUBLISH_NOW_TEXT.search(summary) or _shown_clock(summary) != (when.hour, when.minute):
+                        raise ValueError(f'Giờ hẹn trên Facebook đã đổi ({summary or "không đọc được"}); chưa bấm Lên lịch.')
+                    now_buttons = dialog.get_by_role('button', name=PUBLISH_NAMES)
+                    if any(now_buttons.nth(i).is_visible() for i in range(now_buttons.count())):
+                        raise ValueError('Facebook hiện nút Đăng ngay thay cho Lên lịch; chưa bấm gì.')
+                    button = _one_visible(dialog.get_by_role('button', name=SCHEDULE_NAMES), 'nút Lên lịch cuối cùng')
+                else:
+                    button = _one_visible(dialog.get_by_role('button', name=PUBLISH_NAMES), 'nút Đăng cuối cùng')
                 if not button.is_enabled():
                     raise ValueError('Nút Đăng không còn sẵn sàng; giữ Chrome để kiểm tra.')
                 cover = self._wait_until_uncovered(tab, button, cancel=cancel, finished=finished, progress=progress)
@@ -1790,11 +2074,13 @@ class BrowserPagePublisher:
                     raise ValueError(f'Chưa bấm Đăng: nút Đăng bị một ô của Facebook che hơn {PUBLISH_COVER_WAIT_SECONDS} giây '
                                      f'(chữ trên ô: «{cover[:120]}»). Bài CHƯA gửi lên Facebook; xem Chrome rồi đặt lại giờ đăng.'
                                      + (f' Ảnh chụp: {shot}' if shot else ''))
-                baseline = (tab.evaluate(RESULT_SCRIPT) if self._result_checks_enabled()
+                baseline = (tab.evaluate(RESULT_SCRIPT) if self._result_checks_enabled() and scheduled_for is None
                             else dict(statuses=[], articles=[]))
                 self._cancel(cancel, finished)
                 self.store.transition(account_id, page_key, post_id, 'submitting',
-                    'Đang bấm Đăng đúng bản xem trước đã duyệt. Không tự bấm lại dù chưa rõ kết quả.', expected={'review'})
+                    ('Đang bấm Lên lịch (hẹn giờ trên Facebook) đúng bản xem trước đã duyệt. Không tự bấm lại dù chưa rõ kết quả.'
+                     if scheduled_for is not None else
+                     'Đang bấm Đăng đúng bản xem trước đã duyệt. Không tự bấm lại dù chưa rõ kết quả.'), expected={'review'})
                 if progress:
                     progress('Đang gửi bài đã duyệt. Không bấm/gửi lại khi chưa rõ kết quả…')
                 submitted = True
@@ -1812,7 +2098,15 @@ class BrowserPagePublisher:
                     # Dispatch may already have succeeded before the document
                     # was replaced. Observe the result; NEVER repeat this click.
                 self.store.transition(account_id, page_key, post_id, 'processing',
+                    'Đã bấm Lên lịch một lần; chờ Facebook nhận lịch.' if scheduled_for is not None else
                     'Đã bấm Đăng một lần; chưa có bằng chứng bài đã đăng.', expected={'submitting'})
+                if scheduled_for is not None:
+                    if not self._schedule_taken(tab, cancel=cancel, finished=finished, progress=progress):
+                        raise ValueError(f'Đã bấm Lên lịch một lần nhưng sau {SCHEDULE_ACCEPT_SECONDS} giây hộp bài viết vẫn mở; '
+                                         'chưa chắc Facebook đã nhận lịch. Kiểm tra mục Nội dung đã lên lịch của Page; Tèo không bấm lại.')
+                    return self._pause_result_verification(account_id, page_key, post_id,
+                        message=f'Đã hẹn trên Facebook: đăng lúc {datetime.fromtimestamp(float(scheduled_for)):%H:%M %d/%m/%Y}. '
+                                'Facebook đã đóng hộp bài sau một lần bấm Lên lịch; không tự gửi lại.')
                 # Facebook holds the post behind this prompt until it is dismissed; this never re-clicks Publish.
                 # With result checks on, the observer below keeps looking for it inside its own deadline;
                 # only the paused path has no observer, so it alone waits here.

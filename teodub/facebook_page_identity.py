@@ -34,11 +34,27 @@ HOSTS = {'www.facebook.com', 'facebook.com', 'm.facebook.com', 'web.facebook.com
 TAB_CHECK_SECONDS = 3  # Each other tab gets this long to answer before a switch is refused.
 SWITCH_RELOAD_SECONDS = 5  # After choosing a profile, how long to look for Facebook's reload before reading.
 SELECTOR_SECONDS = 30  # 02/11/2026: was 12; the account button / profile list of a slow Facebook page (checked before Publish too).
-STUCK_MENU_SECONDS = 10  # 12/11/2026: an account menu that shows no heading and no button this long is a skeleton Facebook never filled.
+# 12/11/2026: an account menu that shows no heading and no button this long is a skeleton Facebook never filled (was 10).
+# 26/11/2026 owner: 60, and the same wait for a menu that did not open at all after the click.
+STUCK_MENU_SECONDS = 60
+# 30/11/2026 owner (F2 PC, Sài Thật Nói Thật 29/11 19:00): the check of the chosen Page just before Publish opens Facebook in a
+# scratch tab; Facebook did not load it in 45 s and the prepared post stopped. Now it is opened up to ACTOR_CHECK_TRIES times.
+ACTOR_CHECK_SECONDS = 45
+ACTOR_CHECK_TRIES = 3
 STUCK_REOPENS = 2  # ...it is closed and opened again this many times, then the page is reloaded once, then the post stops.
 STUCK_PICTURES = 5  # Pictures of a stuck menu kept in page-publishing/diagnostics.
+MENU_CLICK_MS = 5000  # One click on the account button / "See all profiles".
+# 25/11/2026: a Facebook popup layer lay over the account menu and "See all profiles" could not be clicked; the 11:00 post stopped.
+COVERED_TEXT = ('Một ô/thanh thông báo của Facebook che menu tài khoản. Tèo đã bấm Esc, mở lại menu và tải lại trang nhưng vẫn bị che; '
+                'chưa nhập hoặc đăng bài. Ảnh Chrome lúc đó nằm trong thư mục page-publishing\\diagnostics.')
 STUCK_TEXT = ('Menu tài khoản Facebook bị kẹt khi tải (chỉ hiện khung xám). Tèo đã đóng mở lại và tải lại trang nhưng vẫn kẹt; '
               'chưa nhập hoặc đăng bài. Ảnh Chrome lúc đó nằm trong thư mục page-publishing\\diagnostics.')
+# 25/11/2026 19:00 (other PC): Chrome had just opened, the click on the account button was lost and the menu never showed;
+# Tèo waited 30 s without clicking again. 3 minutes later the same switch worked.
+MISSING_TEXT = ('Menu tài khoản Facebook không mở ra sau khi bấm. Tèo đã bấm lại và tải lại trang nhưng menu vẫn không mở; '
+                'chưa nhập hoặc đăng bài. Ảnh Chrome lúc đó nằm trong thư mục page-publishing\\diagnostics.')
+# What each recovery ends with: (picture name, message).
+GIVE_UP = {'stuck': ('menu-ket', STUCK_TEXT), 'covered': ('bi-che', COVERED_TEXT), 'missing': ('menu-khong-mo', MISSING_TEXT)}
 
 CHOICES_SCRIPT = r"""dialog => {
  const visible=e=>!!e.getClientRects().length && getComputedStyle(e).visibility!=='hidden'
@@ -152,7 +168,30 @@ def _choice(row):
 
 
 class _MenuStuck(Exception):
-    """The account menu is open but Facebook never filled it (internal; _selector decides what to do)."""
+    """The account menu is unusable (internal; _selector decides what to do). `kind`: 'stuck' (open but never filled) or
+    'missing' (not shown after the click on the account button)."""
+    def __init__(self, kind='stuck'):
+        super().__init__(kind)
+        self.kind = kind
+
+
+class _Covered(Exception):
+    """A Facebook layer lies over an account-menu button (internal; _selector decides what to do). `error` is Playwright's own."""
+    def __init__(self, error):
+        super().__init__(str(error))
+        self.error = error
+
+
+def _click(locator):
+    """Click an account-menu button. Playwright never delivers a click that another element would receive, so a covered
+    button was not clicked at all: that case raises _Covered; every other failure stays as it was."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    try:
+        locator.click(timeout=MENU_CLICK_MS)
+    except PlaywrightTimeout as exc:
+        if 'intercepts pointer events' in str(exc):
+            raise _Covered(exc) from exc
+        raise
 
 
 def _close_menu(tab, cancel=None, finished=None):
@@ -170,13 +209,15 @@ def _diagnostics_dir():
     return Path(os.environ.get('LOCALAPPDATA', Path.home()/'.local'/'share'))/'TeoDubStudio'/'page-publishing'/'diagnostics'
 
 
-def _save_picture(tab):
-    """Keep a picture of Chrome for the owner/developer: what Facebook really showed. Never raises."""
+def _save_picture(tab, name='menu-ket'):
+    """Keep a picture of Chrome for the owner/developer: what Facebook really showed. Never raises.
+    `name`: 'menu-ket' (stuck), 'bi-che' (covered), 'menu-khong-mo' (never opened), 'chua-doc-duoc' (no selected profile
+    read in time); the newest STUCK_PICTURES of each are kept."""
     try:
         folder = _diagnostics_dir()
         folder.mkdir(parents=True, exist_ok=True)
-        tab.screenshot(path=str(folder/('menu-ket-'+time.strftime('%Y%m%d-%H%M%S')+'.png')), timeout=10000)
-        for old in sorted(folder.glob('menu-ket-*.png'))[:-STUCK_PICTURES]:
+        tab.screenshot(path=str(folder/(name+'-'+time.strftime('%Y%m%d-%H%M%S')+'.png')), timeout=10000)
+        for old in sorted(folder.glob(name+'-*.png'))[:-STUCK_PICTURES]:
             old.unlink()
     except Exception:
         pass
@@ -184,18 +225,28 @@ def _save_picture(tab):
 
 def _selector(tab, *, cancel=None, finished=None, timeout=SELECTOR_SECONDS, recover=False):
     """The account menu with its profile rows. With `recover` (a tab that holds no composer), a menu Facebook leaves as an
-    empty skeleton is closed and opened again, then the page is reloaded once; without it the first stall just waits."""
+    empty skeleton, one a Facebook popup covers, or one that does not open after the click, is closed (Escape closes the top
+    layer first) and opened again, then the page is reloaded once; without it the first stall just waits and a covered click
+    fails as Playwright reports it."""
     reopened = reloaded = 0
+    kind, pictured = 'stuck', False
     while True:
         try:
             return _read_selector(tab, cancel=cancel, finished=finished, timeout=timeout,
                                   stuck_after=STUCK_MENU_SECONDS if recover else None)
-        except _MenuStuck:
-            pass
+        except _MenuStuck as exc:
+            kind = exc.kind
+        except _Covered as exc:
+            if not recover:
+                raise exc.error
+            kind = 'covered'
+            if not pictured:
+                pictured = True
+                _save_picture(tab, 'bi-che')  # What lay over the menu, the first time it is seen.
         _stop(cancel, finished)
         if open_editor(tab) is not False:
-            raise ValueError('Menu tài khoản Facebook bị kẹt khi tải và tab có hộp soạn bài; Tèo không đóng hay tải lại tab. '
-                             'Kiểm tra Chrome; chưa nhập hoặc đăng bài.')
+            raise ValueError('Menu tài khoản Facebook chưa dùng được (kẹt, bị che hoặc không mở) và tab có hộp soạn bài; '
+                             'Tèo không đóng hay tải lại tab. Kiểm tra Chrome; chưa nhập hoặc đăng bài.')
         if reopened < STUCK_REOPENS:
             reopened += 1
             _close_menu(tab, cancel, finished)
@@ -208,8 +259,9 @@ def _selector(tab, *, cancel=None, finished=None, timeout=SELECTOR_SECONDS, reco
                     raise
             _reloading(tab, time.monotonic()+30)
         else:
-            _save_picture(tab)
-            raise ValueError(STUCK_TEXT)
+            name, text = GIVE_UP[kind]
+            _save_picture(tab, name)
+            raise ValueError(text)
 
 
 def _read_selector(tab, *, cancel=None, finished=None, timeout=SELECTOR_SECONDS, stuck_after=None):
@@ -228,15 +280,18 @@ def _read_selector(tab, *, cancel=None, finished=None, timeout=SELECTOR_SECONDS,
             if visible or time.monotonic() >= deadline:
                 break
             tab.wait_for_timeout(100)
-        _one(buttons, 'menu Trang cá nhân của bạn').click(timeout=5000)
-    deadline = time.monotonic()+timeout
+        _click(_one(buttons, 'menu Trang cá nhân của bạn'))
+    # With recovery the menu gets its own wait on top (30 + 60 = 90 s), so a stuck or unopened menu reaches recovery first.
+    deadline = time.monotonic()+timeout+(stuck_after or 0)
     opened_all = False
+    missing_since = None
     while True:
         _stop(cancel, finished)
         visible = _steady(tab, lambda: checked(tab.get_by_role('dialog', name=PROFILE_NAMES)), deadline)
         if len(visible) > 1:
             raise ValueError('Facebook hiện nhiều menu tài khoản; chưa chuyển Page hoặc nhập bài.')
         if visible:
+            missing_since = None
             dialog = visible[0]
             headings = dialog.get_by_role('heading', name=CHOOSER_NAMES)
             shown = _steady(tab, lambda: _visible(headings), deadline)
@@ -256,7 +311,7 @@ def _read_selector(tab, *, cancel=None, finished=None, timeout=SELECTOR_SECONDS,
                 matches = _steady(tab, lambda: _visible(buttons), deadline)
                 if len(matches) == 1:
                     _stop(cancel, finished)
-                    matches[0].click(timeout=5000)
+                    _click(matches[0])
                     opened_all = True
                 elif len(matches) > 1:
                     raise ValueError('Nhiều nút Xem tất cả trang cá nhân; chưa chuyển Page.')
@@ -268,7 +323,12 @@ def _read_selector(tab, *, cancel=None, finished=None, timeout=SELECTOR_SECONDS,
                     raise _MenuStuck
         else:
             stuck_since = None
+            missing_since = missing_since or time.monotonic()  # Clicked, but no menu: Facebook may have dropped the click.
+            if stuck_after is not None and time.monotonic()-missing_since >= stuck_after:
+                raise _MenuStuck('missing')
         if time.monotonic() >= deadline:
+            if stuck_after is not None:
+                _save_picture(tab, 'chua-doc-duoc')  # Any other way the menu failed: keep what Facebook showed.
             raise ValueError('Chưa đọc được danh tính đang chọn trong menu Facebook. Mở Trang cá nhân của bạn → Xem tất cả trang cá nhân để kiểm tra.')
         tab.wait_for_timeout(100)
 
@@ -371,12 +431,34 @@ def ensure_page_actor(context, tab, target, *, cancel=None, finished=None, progr
                 source='visible_profile_selector')
 
 
-def verify_page_actor(context, target, *, cancel=None, finished=None):
+def _open_home(tab, *, cancel=None, finished=None, progress=None):
+    """Open Facebook in the scratch tab of the check before Publish. Nothing is clicked there, so a load that does not finish
+    within ACTOR_CHECK_SECONDS is tried again (ACTOR_CHECK_TRIES in all). Any other failure is raised as before."""
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    for tried in range(1, ACTOR_CHECK_TRIES+1):
+        try:
+            tab.goto('https://www.facebook.com/', wait_until='domcontentloaded', timeout=ACTOR_CHECK_SECONDS*1000)
+            return
+        except PlaywrightTimeout as exc:
+            if tried == ACTOR_CHECK_TRIES:
+                raise ValueError(f'Facebook chưa tải xong sau {ACTOR_CHECK_TRIES} lần mở (mỗi lần {ACTOR_CHECK_SECONDS} giây) '
+                                 'khi kiểm tra lại Page đang chọn; chưa bấm Đăng.') from exc
+        _stop(cancel, finished)
+        if progress:
+            progress(f'Facebook tải chậm khi kiểm tra lại Page (quá {ACTOR_CHECK_SECONDS} giây); Tèo mở lại lần {tried+1}…')
+        try:
+            # Ends the unfinished load first: Chrome drops a second load of the same address while the first is pending.
+            tab.goto('about:blank', timeout=10000)
+        except Exception:
+            pass  # The next opening reports any real problem.
+
+
+def verify_page_actor(context, target, *, cancel=None, finished=None, progress=None):
     """Read the current actor without changing it or touching an open composer."""
     _stop(cancel, finished)
     tab = context.new_page()
     try:
-        tab.goto('https://www.facebook.com/', wait_until='domcontentloaded', timeout=45000)
+        _open_home(tab, cancel=cancel, finished=finished, progress=progress)
         _, rows, active = _selector(tab, cancel=cancel, finished=finished, recover=True)  # A scratch tab: no composer in it.
         matches = [row for row in rows if _name(row['name']) == _name(target['name'])]
         if len(matches) != 1 or not matches[0]['selected'] or _name(active['name']) != _name(target['name']):
