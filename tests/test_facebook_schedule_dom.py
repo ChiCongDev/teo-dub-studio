@@ -88,7 +88,11 @@ def local(day, hour, minute):
 class FacebookScheduleDomTests(unittest.TestCase):
     setUpClass = fixture.BrowserDomTests.__dict__['setUpClass']
     tearDownClass = fixture.BrowserDomTests.__dict__['tearDownClass']
-    setUp = fixture.BrowserDomTests.setUp
+
+    def setUp(self):
+        fixture.BrowserDomTests.setUp(self)
+        self.enterContext(patch.object(facebook_web_post, 'SCHEDULE_SETTLE_SECONDS', 1))
+
     draft = fixture.BrowserDomTests.draft
     publish = fixture.BrowserDomTests.publish
     saved = fixture.BrowserDomTests.saved
@@ -123,7 +127,8 @@ class FacebookScheduleDomTests(unittest.TestCase):
         self.assertIsNone(tab.evaluate('window.posts'))  # Never "Đăng ngay".
         saved = self.saved(post)
         self.assertEqual(saved['state'], 'unknown')
-        self.assertIn('Đã hẹn trên Facebook', saved['message'])
+        self.assertIn('Đã bấm Lên lịch trên Facebook', saved['message'])
+        self.assertNotIn('Trên Chrome còn hiện', saved['message'])
         with self.assertRaises(ValueError):
             self.publish(post)
         self.assertEqual(len(tab.evaluate('window.scheduled')), 1)
@@ -169,6 +174,52 @@ class FacebookScheduleDomTests(unittest.TestCase):
                 self.publish(post)
         self.assertEqual(len(tab.evaluate('window.scheduled')), 1)
         self.assertEqual(self.saved(post)['state'], 'unknown')
+
+    def test_08_12_a_composer_that_comes_back_is_not_taken_as_scheduled(self):
+        at = local(date.today()+timedelta(days=1), 11, 0)
+        post = self.reel()
+        self.prepare(post, at)
+        tab = self.composer_tab()
+        # The screen goes away at the click (as on 07/12) and comes back with Facebook's refusal.
+        tab.evaluate("final.addEventListener('click', () => setTimeout(() => { settings.hidden = false; }, 700))")
+        with patch.object(facebook_web_post, 'SCHEDULE_ACCEPT_SECONDS', 3), patch.object(facebook_web_post, 'SCHEDULE_SETTLE_SECONDS', 2):
+            with self.assertRaisesRegex(ValueError, 'vẫn mở'):
+                self.publish(post)
+        self.assertEqual(len(tab.evaluate('window.scheduled')), 1)
+
+    def test_08_12_what_facebook_still_shows_is_kept_with_the_post(self):
+        at = local(date.today()+timedelta(days=1), 11, 0)
+        post = self.reel()
+        self.prepare(post, at)
+        tab = self.composer_tab()
+        tab.evaluate("""final.addEventListener('click', () => setTimeout(() => { const d = document.createElement('div');
+            d.setAttribute('role', 'alert'); d.textContent = 'Không thể lên lịch bài này'; document.body.append(d); }, 100))""")
+        self.assertTrue(self.publish(post)['verification_paused'])
+        self.assertIn('«Không thể lên lịch bài này»', self.saved(post)['message'])
+        self.assertEqual(len(tab.evaluate('window.scheduled')), 1)
+
+    def cover(self, seconds):
+        """Something of Facebook over "Lựa chọn lịch đăng" for `seconds` from the moment the settings screen opens."""
+        self.html += ("""<script>(()=>{let put=false;setInterval(()=>{if(put||settings.hidden||!opts.getClientRects().length)return;put=true;
+            const r=opts.getBoundingClientRect(),d=document.createElement('div');d.textContent='Thông báo mới của Facebook';
+            d.style.cssText=`position:fixed;z-index:99999;background:#fff;left:${r.left-20}px;top:${r.top-20}px;width:${r.width+40}px;`
+              +`height:${r.height+40}px`;document.body.append(d);setTimeout(()=>d.remove(),%d);},50);})()</script>""" % (seconds*1000))
+
+    def test_08_12_a_button_covered_for_a_while_is_waited_for(self):
+        at = local(date.today()+timedelta(days=1), 11, 0)
+        post = self.reel()
+        self.cover(14)  # Longer than the 10 seconds that stopped Video 75.
+        self.assertEqual(self.prepare(post, at)['browser_review']['scheduled_for'], at)
+
+    def test_08_12_a_button_covered_too_long_stops_before_any_click_and_says_what_covers_it(self):
+        at = local(date.today()+timedelta(days=1), 11, 0)
+        post = self.reel()
+        self.cover(120)
+        with patch.object(facebook_web_post, 'PUBLISH_COVER_WAIT_SECONDS', 3), self.assertRaisesRegex(ValueError, 'bị một ô của Facebook che'):
+            self.prepare(post, at)
+        tab = self.composer_tab()
+        self.assertIsNone(tab.evaluate('window.optsClicks'))
+        self.assertIsNone(tab.evaluate('window.scheduled'))
 
     def test_a_usual_post_on_the_same_screen_is_unchanged(self):
         post = self.reel()

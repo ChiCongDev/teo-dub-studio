@@ -6,7 +6,7 @@ What these tests cover:
 - Not enough videos: nothing is sent, the owner is told once, and Tèo looks again later.
 - Later blocks go about an hour before their first post. The first block goes at once.
 - Each video is sent through the usual steps with Facebook's time. The prepared preview must carry exactly that time.
-- A sent video is recorded: "Đã hẹn trên Facebook" until its time, then "Đã đăng (lịch Facebook)".
+- A sent video is recorded. 08/12/2026: "Đã hẹn trên Facebook" only once seen there (test_facebook_schedule_check).
 - Tèo never posts on a minute Facebook already holds for the Page.
 - One failure stops the block. Turning it off stops after the current video.
 Local fixtures only (real campaigns and schedules in a temp folder)."""
@@ -245,10 +245,13 @@ class ControllerTests(Base):
         self.tick()
         row = self.store.get(ident)
         self.assertEqual(row['state'], 'submitted')
-        self.assertIn('Đã hẹn trên Facebook — đăng lúc', row['message'])
+        self.assertIn('Đã bấm Lên lịch trên Facebook — đăng lúc', row['message'])  # 08/12/2026: clicked, not yet seen there.
         self.assertNotIn(ident, self.controller.fb_runs)
         self.assertNotIn(ident, self.controller.guards)
         self.assertEqual(fb.held(self.store, row), due)
+        self.assertTrue(fb.label(self.store, row).startswith('Đã bấm hẹn — chờ kiểm tra trên Facebook (đăng lúc'))
+        self.assertEqual(fb.label(self.store, row, now=due+1), fb.PASSED_LABEL)
+        fb._change(self.store, lambda data: data['rows'][ident].update(check='seen'))  # Seen in Facebook's list.
         self.assertTrue(fb.label(self.store, row).startswith('Đã hẹn trên Facebook — đăng lúc'))
         self.assertEqual(fb.label(self.store, row, now=due+1), fb.POSTED_LABEL)
 

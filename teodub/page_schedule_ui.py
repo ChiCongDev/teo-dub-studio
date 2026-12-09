@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from teodub.page_post_look import label as look_label, message as look_message
 from teodub.page_schedule import STATE_LABELS, display_time, parse_time
 from teodub.page_schedule_recovery import attempt_label, stopped_before_publish
 from teodub.page_publish_settings import result_checks_enabled
@@ -583,7 +584,7 @@ class PageSchedulePanel(ttk.Frame):
             self.tree.delete(*self.tree.get_children())
             for row in rows:
                 self.tree.insert('', 'end', iid=row['id'], values=(row['source']['label'], display_time(row['due_at']),
-                    self.row_state_label(row), row['message']))
+                    self.row_state_label(row), look_message(self.store, row) or row['message']))
             self.sorter.apply([row['id'] for row in rows])
             self.tree.selection_set([ident for ident in selected if ident in self.rows])
             if focused in self.rows:
@@ -618,7 +619,8 @@ class PageSchedulePanel(ttk.Frame):
 
     def row_state_label(self, row):
         from teodub.page_schedule_facebook import label as facebook_label
-        held = facebook_label(self.store, row)  # 26/11/2026: "Đã hẹn trên Facebook — đăng lúc …", then "Đã đăng (lịch Facebook)".
+        # 26/11/2026: "Đã hẹn trên Facebook — đăng lúc …", then "Đã đăng (lịch Facebook)". 08/12/2026: what Tèo saw on the Page after it.
+        held = look_label(self.store, row) or facebook_label(self.store, row)
         if held:
             return held
         label = STATE_LABELS.get(row['state'], row['state'])
@@ -674,7 +676,8 @@ class PageSchedulePanel(ttk.Frame):
             caption = ' '.join(row['body'].split())
             if len(caption) > 240:
                 caption = caption[:237] + '…'
-            result = ' '.join((row['message'] or STATE_LABELS.get(row['state'], row['state'])).split())
+            looked = look_message(self.store, row)  # 08/12/2026: what Tèo saw on the Page after the post.
+            result = ' '.join((looked or row['message'] or STATE_LABELS.get(row['state'], row['state'])).split())
             if len(result) > 180:
                 result = result[:177] + '…'
             self.summary.set(row['source']['label'] + ' · ' + display_time(row['due_at']) + ' (UTC+7)\n'
@@ -683,10 +686,13 @@ class PageSchedulePanel(ttk.Frame):
                 'Kết quả: ' + result)
             if row['state'] == 'verifying':
                 self.summary.set(self.summary.get()+'\nĐã thực hiện thao tác Đăng; chưa xác nhận bài đã xuất hiện. Các bài khác đến giờ vẫn được xử lý.')
-            from teodub.page_schedule_facebook import held as facebook_held
-            if facebook_held(self.store, row) is not None:
-                self.summary.set(self.summary.get()+'\nĐã hẹn trên Facebook: Facebook tự đăng đúng giờ, kể cả khi máy tắt. Muốn đổi hoặc hủy, '
-                                 'vào Facebook → Nội dung đã lên lịch; xóa trong Tèo không xóa trên Facebook.')
+            from teodub.page_schedule_facebook import explain as facebook_explain
+            facebook = facebook_explain(self.store, row)
+            if looked:
+                if len(looked) > 180:
+                    self.summary.set(self.summary.get()+'\n'+looked)
+            elif facebook:
+                self.summary.set(self.summary.get()+'\n'+facebook)
             elif row['state'] == 'submitted':
                 self.summary.set(self.summary.get()+'\nĐã tạm dừng kiểm tra trạng thái sau khi gửi. Các bài tiếp theo vẫn chạy; lượt này không tự gửi lại.')
             if self.row_state_label(row) == 'Dừng trước khi bấm Đăng — Facebook chưa nhận bài':

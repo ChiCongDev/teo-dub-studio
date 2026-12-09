@@ -44,6 +44,9 @@ SCHEDULE_MIN_LEAD_SECONDS = 30*60  # A Facebook time closer than this is refused
 SCHEDULE_MAX_DAYS = 28
 SCHEDULE_PANEL_SECONDS = 15
 SCHEDULE_ACCEPT_SECONDS = 45  # After the one "Lên lịch" click, Facebook closes the composer once it has taken the time.
+# 08/12/2026: the composer must stay closed this long (2 of 8 posts of 07/12 whose composer closed in under a second never reached
+# Facebook's list). Facebook's "add a Call Now button" prompt, which holds the post until it is answered, may come after it closes.
+SCHEDULE_SETTLE_SECONDS = 12
 _MONTHS = {name: number for number, name in enumerate(
     ('january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'), 1)}
 _MONTHS.update({name[:3]: number for name, number in list(_MONTHS.items())})
@@ -97,8 +100,15 @@ NOTIFICATION_NAMES = re.compile(r'^(Thông báo|Notifications)(?:,.*)?$', re.I)
 OPEN_NAMES = re.compile(r"^(Create post|Create a post|Tạo bài viết|Bạn đang nghĩ gì(?: thế)?\??|.+ ơi, bạn đang nghĩ gì thế\??|What's on your mind(?:, .+)?\??)$", re.I)
 # 14/11/2026: Facebook sends this machine's Chrome to web.facebook.com (a Page opened there, nothing wrong); it is Facebook's own address.
 _HOSTS = {'facebook.com', 'www.facebook.com', 'm.facebook.com', 'web.facebook.com'}
+# 09/12/2026 (owner, du lịch toàn cầu, tài khoản cá nhân): the Page's "What's on your mind?" now opens Facebook's own page
+# /post/create: one "Create post" dialog; once a video is chosen it reads "Create reel", with the caption box "Describe your
+# reel...", the video's length, a preview naming the Page, and Save as draft / Schedule / Post on one screen (no Next steps).
+# Its address names no Page, so it is accepted only in a tab Tèo itself sent there from the verified Page (`_safe_page`).
+PAGE_COMPOSER_PATH = '/post/create'
 INSPECT_RESULT_WAIT_SECONDS = 20
 OPENER_WAIT_SECONDS = 20  # 02/11/2026: how long the Page's "Tạo bài viết" button is waited for before looking for "Chuyển ngay".
+NO_AUTHOR = 'Chưa xác minh được đúng tên và Page ID của người đăng '
+COMPOSER_OPEN_SECONDS = 20  # 09/12/2026: the full-page composer is a new page to load (about 4 s live).
 PAGE_READY_SECONDS = 30  # 02/11/2026: was 12; the Page name/header of a slow Facebook page.
 PAGE_OPEN_SECONDS = 45  # Opening the Page in the post's own new tab (each try).
 PAGE_OPEN_TRIES = 2  # 26/11/2026 owner (third PC, Love Sashimi 25/11 19:00): a Page that did not load in time is opened once more.
@@ -172,6 +182,9 @@ COMPOSER_SCRIPT = r"""dialog => {
   const videos = [...dialog.querySelectorAll('video')].filter(visible).map(e=>({src:e.src||e.querySelector('source')?.src||e.currentSrc,poster:e.poster||'',
     duration:Number.isFinite(e.duration)?e.duration:0,width:e.videoWidth||0,height:e.videoHeight||0}));
   const outsideEditor = e => !e.closest('[contenteditable="true"],textarea,[role="textbox"]');
+  // 09/12/2026: Facebook's full-page composer (/post/create). Its row of extra buttons has an icon-only "Next" arrow.
+  const fullPage = /^\/post\/create\/?$/.test(location.pathname);
+  const shownText = e => (e.innerText || '').replace(/\s+/g,' ').trim();
   const statusOnly = e => outsideEditor(e)
     && !e.querySelector('[contenteditable="true"],textarea,[role="textbox"]');
   const marker = [...dialog.querySelectorAll('[aria-label],[role="img"],img')].some(e=>visible(e) && statusOnly(e)
@@ -179,7 +192,7 @@ COMPOSER_SCRIPT = r"""dialog => {
   // Facebook keeps its completed progress indicator visible. Treat it as idle
   // only alongside one actual video/removable preview and one enabled next step.
   // Caption text, a lone 100% badge or an enabled button never proves completion.
-  const steps = controls.filter(e => outsideEditor(e)
+  const steps = controls.filter(e => outsideEditor(e) && (!fullPage || shownText(e))
     && /^(next|tiep|post|publish|dang|dang bai)$/.test(norm(controlName(e))));
   const enabledStep = steps.length === 1 && !steps[0].matches(':disabled')
     && steps[0].getAttribute('aria-disabled') !== 'true';
@@ -212,10 +225,27 @@ COMPOSER_SCRIPT = r"""dialog => {
     && !ariaBusy && !pendingProgress && !upload_error;
   const percentageComplete = corroborated
     && (progress.length > 0 && progress.every(completeProgress) || badgeLeaves.length === 1 && readyReel);
-  const upload_complete = marker || percentageComplete;
-  const busy = ariaBusy || pendingProgress || progress.length > 0 && !percentageComplete;
+  // Full page (seen live 09/12/2026): the chosen video is one item of "Uploaded media" with its length ("4:24") and
+  // "Remove video"; "Loading..." on it, "Uploading N%" and "Checking for copyrighted content" in the preview; then
+  // "Your reel is safe to publish!" or "You're good to go! No copyright issues were detected.". Its players leave the
+  // dialog after a few seconds, so no player is required here (the publisher compares the length with the file).
+  const say = e => norm(text(e)).replace(/[‘’]/g, "'");
+  const media = !fullPage ? [] : [...dialog.querySelectorAll('[role="listitem"],li')]
+    .filter(e => visible(e) && statusOnly(e) && remove.some(r => e.contains(r)))
+    .map(e => ({length:[...e.querySelectorAll('*')].filter(n => visible(n) && !n.children.length).map(text)
+      .find(s => /^\d{1,2}(:\d{2}){1,2}$/.test(s)) || ''}));
+  const pageLoading = fullPage && statusNodes.some(e => /^(loading|dang tai)(\.|…)*$|^(uploading|dang tai len) \d+\s*%$/.test(say(e)));
+  const pageChecking = fullPage && statusNodes.some(e => /^checking for copyrighted content(\.|…)*$/.test(say(e)));
+  const pageSafe = fullPage && statusNodes.some(e =>
+    /^(your reel is safe to publish!?|you're good to go!? no copyright issues were detected\.?)( see details)?$/.test(say(e)));
+  const pageReady = fullPage && pageSafe && !pageLoading && !pageChecking && media.length === 1 && !!media[0].length
+    && remove.length === 1 && enabledStep && !ariaBusy && !pendingProgress && !upload_error;
+  const upload_complete = fullPage ? pageReady : marker || percentageComplete;
+  const busy = fullPage ? ariaBusy || pendingProgress || pageLoading || pageChecking
+    : ariaBusy || pendingProgress || progress.length > 0 && !percentageComplete;
+  const page_stage = !fullPage ? '' : pageLoading ? 'loading' : pageChecking ? 'checking' : pageSafe ? 'safe' : '';
   return {editors:editors.length,body:editors.length === 1 ? (editors[0].value ?? editors[0].innerText ?? '') : '',
-    links, author_names, files, preview_count:remove.length, busy, videos, upload_complete, upload_error,
+    links, author_names, files, preview_count:remove.length, busy, videos, upload_complete, upload_error, media, page_stage,
     publish:controls.filter(e => /^(post|publish|dang|dang bai)$/.test(norm(controlName(e)))).length};
 }"""
 
@@ -645,6 +675,55 @@ def _target_url(url):
             and not (len(bits) == 3 and bits[0] in ('pages', 'people') and bits[-1].isdigit())):
         raise ValueError('Link đã lưu không phải địa chỉ Page; sửa đúng Page trước khi chuẩn bị.')
     return url
+
+
+def _page_composer(url):
+    """True for Facebook's full-page composer address (09/12/2026)."""
+    parsed = urlsplit(url)
+    return parsed.hostname in _HOSTS and parsed.path.rstrip('/') == PAGE_COMPOSER_PATH
+
+
+def _local_video(path):
+    """Length and picture size of the chosen video, read from the file on this PC.
+
+    09/12/2026: the full-page composer stops showing a player after a few seconds; what stays is the length it prints on
+    the chosen item ("4:24"), which is compared with this."""
+    try:
+        import av
+        with av.open(str(path)) as container:
+            stream = container.streams.video[0]
+            duration = (float(container.duration)/av.time_base if container.duration
+                        else float(stream.duration*stream.time_base) if stream.duration is not None else 0.0)
+            width, height = int(stream.width or 0), int(stream.height or 0)
+    except Exception as exc:
+        raise ValueError(f'Không đọc được thời lượng/kích thước video trên máy ({type(exc).__name__}); '
+                         'chưa tải lên Facebook.') from exc
+    if not (math.isfinite(duration) and duration > 0 and width > 0 and height > 0):
+        raise ValueError('Không đọc được thời lượng/kích thước video trên máy; chưa tải lên Facebook.')
+    return dict(duration=duration, width=width, height=height)
+
+
+def _clock_seconds(shown):
+    """'4:24' or '1:02:03' as seconds."""
+    seconds = 0
+    for part in shown.split(':'):
+        seconds = seconds*60 + int(part)
+    return seconds
+
+
+def _clock(seconds):
+    whole = int(seconds)
+    return f'{whole//3600}:{whole//60 % 60:02d}:{whole % 60:02d}' if whole >= 3600 else f'{whole//60}:{whole % 60:02d}'
+
+
+def _same_local_video(video, local):
+    """A player Facebook shows for the chosen file has its length (within half a second) and picture size (either way round,
+    a phone video may carry a rotation). A player not decoded yet says nothing."""
+    if not all(isinstance(video.get(key), (int, float)) and math.isfinite(video[key]) and video[key] > 0
+               for key in ('duration', 'width', 'height')):
+        return True
+    return (abs(video['duration']-local['duration']) < .5
+            and sorted((video['width'], video['height'])) == sorted((local['width'], local['height'])))
 
 
 def _where(url):
@@ -1158,6 +1237,12 @@ class BrowserPagePublisher:
         auth = tab.evaluate(AUTH_SCRIPT)
         if auth.get('auth') or auth.get('blocked'):
             raise ValueError('Facebook đang yêu cầu đăng nhập/xác minh. Bạn tự thao tác trong Chrome; chưa chuẩn bị/đăng bài.')
+        if _page_composer(tab.url):
+            actor = getattr(tab, '_teodub_page_actor', None) or {}
+            if getattr(tab, '_teodub_composer_page', None) != target['page_id'] or actor.get('page_id') != target['page_id']:
+                raise ValueError('Facebook mở trang tạo bài riêng (/post/create) nhưng Tèo chưa xác minh được trang này mở từ đúng Page '
+                                 'với đúng danh tính; chưa chuẩn bị hoặc đăng bài.')
+            return
         try:
             current = _target_url(tab.url)
         except ValueError:
@@ -1203,7 +1288,7 @@ class BrowserPagePublisher:
                              'Chrome giữ nguyên để kiểm tra; chưa bấm Đăng.')
         return leaves[0]
 
-    def _observe(self, tab, target):
+    def _observe(self, tab, target, *, later=False):
         self._safe_page(tab, target)
         dialog = self._dialog(tab)
         data = dialog.evaluate(COMPOSER_SCRIPT)
@@ -1235,8 +1320,21 @@ class BrowserPagePublisher:
                 identities = [dict(page_id=target['page_id'],name=target['name'],url=_target_url(target['url']),
                                    source='visible_profile_selector_and_composer')]
                 unique = {(target['page_id'], _name(target['name']), _target_url(target['url']))}
+        full_page = (_page_composer(tab.url) and actor and actor['page_id'] == target['page_id']
+                     and getattr(tab, '_teodub_composer_page', None) == target['page_id'])
+        if not unique and full_page:
+            # 09/12/2026: the full-page composer names the Page (its preview) without a link. The numeric Page was proved
+            # on the Page itself (address + selected profile) right before its own button sent this tab here; publish checks
+            # the selected profile again in a separate tab before the click.
+            if any(_name(name) == _name(target['name']) for name in data.get('author_names', [])):
+                identities = [dict(page_id=target['page_id'], name=target['name'], url=_target_url(target['url']),
+                                   source='page_composer_opened_from_verified_page')]
+                unique = {(target['page_id'], _name(target['name']), _target_url(target['url']))}
+            elif later:
+                data['identity'] = None  # Not yet: nothing is typed or posted before the name shows (_observe_page_composer).
+                return dialog, data
         if len(unique) != 1:
-            raise ValueError('Chưa xác minh được đúng tên và Page ID của người đăng ngay trong hộp bài viết. '
+            raise ValueError(NO_AUTHOR+'ngay trong hộp bài viết. '
                              'Tèo dừng; bạn có thể tiếp tục thủ công trong Chrome.')
         data['identity'] = identities[0]
         return dialog, data
@@ -1288,8 +1386,20 @@ class BrowserPagePublisher:
             if not _same_body(data['body'], binding['snapshot']['body']):
                 raise ValueError('Lời thước phim đã đổi sau khi duyệt; chưa bấm Đăng.')
             return tab, data
-        _, data = self._observe(tab, target)
         snapshot = post['browser_review']
+        if snapshot.get('composer', {}).get('layout') == 'page_composer':
+            # 09/12/2026: only the very video checked at preparation, still ready, in this same composer, same Page and caption.
+            frozen = snapshot['composer']['video_preview'][0]
+            _, data, wait = self._observe_page_composer(tab, target, frozen, snapshot['observed_files'])
+            if wait:
+                raise ValueError('Trang tạo bài chưa sẵn sàng: '+wait+' Chưa bấm Đăng.')
+            if (data['identity'] != snapshot['identity'] or not _same_body(data['body'], snapshot['body'])
+                    or data['media'][0]['length'] != snapshot['composer']['media_length']):
+                raise ValueError('Danh tính/nội dung/video trong Chrome đã đổi sau bản xem trước. Kiểm tra thủ công; chưa bấm Đăng.')
+            data['videos'] = deepcopy(snapshot['composer']['video_preview'])
+            self._check_files(data, snapshot['media'])
+            return tab, data
+        _, data = self._observe(tab, target)
         if (data['identity'] != snapshot['identity'] or not _same_body(data['body'], snapshot['body'])):
             raise ValueError('Danh tính/nội dung trong Chrome đã đổi sau bản xem trước. Kiểm tra thủ công; chưa bấm Đăng.')
         self._check_files(data, snapshot['media'])
@@ -1559,7 +1669,7 @@ class BrowserPagePublisher:
         button = _one_visible(dialog.get_by_role('button', name=SCHEDULING_OPTIONS_NAMES), 'nút Lựa chọn lịch đăng')
         return ' '.join((button.inner_text() or '').replace('\u202f', ' ').split())
 
-    def _choose_schedule(self, tab, target, dialog, data, schedule_at, *, cancel=None, finished=None, progress=None):
+    def _choose_schedule(self, tab, target, dialog, data, schedule_at, *, post_id='', cancel=None, finished=None, progress=None):
         """26/11/2026 (owner): on the Reel settings screen, set Facebook's own "Lên lịch đăng sau" to `schedule_at` and read it back.
 
         The time uses the PC's clock, which is what Facebook uses. Only the panel's own controls are touched: the options button, the
@@ -1573,7 +1683,14 @@ class BrowserPagePublisher:
         preview = data['videos']
         retained = {key: data[key] for key in ('identity', 'files', 'preview_count')}
         self._cancel(cancel, finished)
-        _one_visible(dialog.get_by_role('button', name=SCHEDULING_OPTIONS_NAMES), 'nút Lựa chọn lịch đăng').click(timeout=10000)
+        options = _one_visible(dialog.get_by_role('button', name=SCHEDULING_OPTIONS_NAMES), 'nút Lựa chọn lịch đăng')
+        # 08/12/2026 (Thích ăn ngon, 10:06): something of Facebook lay over this button and the send stopped after 10 seconds.
+        cover = self._wait_until_uncovered(tab, options, cancel=cancel, finished=finished, progress=progress)
+        if cover:
+            shot = self._save_screenshot(tab, post_id)
+            raise ValueError(f'Chưa hẹn: nút Lựa chọn lịch đăng bị một ô của Facebook che hơn {PUBLISH_COVER_WAIT_SECONDS} giây '
+                             f'(chữ trên ô: «{cover[:120]}»). Bài CHƯA gửi lên Facebook.'+(f' Ảnh chụp: {shot}' if shot else ''))
+        options.click(timeout=10000)
         panel, radio = self._schedule_panel(tab, cancel=cancel, finished=finished)
         if not radio.is_checked():
             self._cancel(cancel, finished)
@@ -1613,22 +1730,45 @@ class BrowserPagePublisher:
         return final, after, summary
 
     def _schedule_taken(self, tab, *, cancel=None, finished=None, progress=None):
-        """Read only, after the one "Lên lịch" click: True once Facebook closed the Reel settings screen.
+        """Read only, after the one "Lên lịch" click: True once Facebook closed the Reel settings screen and it stayed closed for
+        SCHEDULE_SETTLE_SECONDS. It is not proof that Facebook took the post: facebook_schedule_check reads Facebook's own list.
 
         Facebook's "add a Call Now button" prompt is answered "Not now" on the way. Nothing else is clicked."""
         deadline = time.monotonic()+SCHEDULE_ACCEPT_SECONDS
-        while time.monotonic() < deadline:
+        closed_at = None
+        while True:
             self._cancel(cancel, finished)
-            self._dismiss_call_prompt(tab, cancel, finished, progress, seconds=0)
+            if self._dismiss_call_prompt(tab, cancel, finished, progress, seconds=0):
+                closed_at = None  # Facebook goes on with the post from here.
             try:
                 headings = tab.get_by_role('heading', name=REEL_SETTINGS_NAMES)
-                if not any(headings.nth(i).is_visible() for i in range(headings.count())):
-                    return True
+                if any(headings.nth(i).is_visible() for i in range(headings.count())):
+                    closed_at = None
+                elif closed_at is None:
+                    closed_at = time.monotonic()
             except Exception as exc:
                 if not _navigation_interrupted(exc):
                     raise
+            clock = time.monotonic()
+            if closed_at is not None and clock-closed_at >= SCHEDULE_SETTLE_SECONDS:
+                return True
+            if clock >= deadline+(SCHEDULE_SETTLE_SECONDS if closed_at is not None else 0):
+                return False
             tab.wait_for_timeout(500)
-        return False
+
+    def _left_on_screen(self, tab, post_id):
+        """Read only, best effort: what Facebook still shows over the Page after the composer closed (an error, a question), with a
+        picture, so a post Facebook did not take can be explained. '' when there is nothing."""
+        try:
+            texts = tab.evaluate(r'''() => [...document.querySelectorAll('[role="dialog"],[role="alertdialog"],[role="alert"]')]
+                .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+                .map(e => (e.innerText || e.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 120)).filter(Boolean)''')
+        except Exception:
+            return ''
+        if not isinstance(texts, list) or not texts:
+            return ''
+        shot = self._save_screenshot(tab, post_id)
+        return ' Trên Chrome còn hiện: '+' · '.join(f'«{text}»' for text in texts[:3])+(f'. Ảnh chụp: {shot}' if shot else '.')
 
     def review(self, account_id, page_key, post_id):
         post = self.store.post(account_id, page_key, post_id)
@@ -1655,14 +1795,123 @@ class BrowserPagePublisher:
                 self.store.transition(account_id, page_key, post_id, 'unknown', str(exc), expected={'review'})
                 raise
 
-    def _wait_composer(self, tab, target, *, cancel=None, finished=None, timeout=10):
+    def _observe_page_composer(self, tab, target, local, selected):
+        """One read of Facebook's full-page composer (09/12/2026): (dialog, data, wait). `wait` says what Facebook has not
+        finished yet ('' = ready to post). Anything that is not the one chosen video stops at once.
+
+        The video is the file Tèo itself chose in this composer (`selected`, from the page's own input event; Facebook empties
+        its picker right away), the length Facebook prints on the one chosen item must be the file's (`local`), and any
+        player Facebook still shows must have the file's length and size."""
+        try:
+            dialog, data = self._observe(tab, target, later=True)
+        except Exception as exc:
+            if _navigation_interrupted(exc) or isinstance(exc, ValueError) and str(exc).startswith(
+                    ('Hộp bài viết cần đúng một ô nội dung', 'Không xác định duy nhất hộp Tạo bài viết')):
+                return None, None, 'Facebook đang thay ô nội dung của hộp bài viết.'
+            raise
+        if data['upload_error']:
+            raise ValueError('Facebook báo lỗi tải video trong trang tạo bài; giữ Chrome để kiểm tra, chưa đăng.')
+        chosen = [(x['name'], x['size'], x['last_modified']) for x in selected]
+        if data['files'] and [(x['name'], x['size'], x['last_modified']) for x in data['files']] != chosen:
+            raise ValueError('Ô chọn tệp của trang tạo bài đang giữ tệp khác tệp Tèo đã chọn; giữ Chrome để kiểm tra, chưa đăng.')
+        if len(data['media']) > 1 or data['preview_count'] > 1:
+            raise ValueError(f'Trang tạo bài đang có {max(len(data["media"]), data["preview_count"])} video; Tèo chỉ chọn một. '
+                             'Giữ Chrome để kiểm tra, chưa đăng.')
+        if not all(_same_local_video(video, local) for video in data['videos']):
+            raise ValueError('Video Facebook đang xem trước khác tệp đã chọn (thời lượng/kích thước); giữ Chrome để kiểm tra, chưa đăng.')
+        shown = data['media'][0]['length'] if data['media'] else ''
+        if shown and abs(_clock_seconds(shown)-local['duration']) > 1:
+            raise ValueError(f'Facebook ghi video dài {shown}, tệp đã chọn dài {_clock(local["duration"])}; '
+                             'giữ Chrome để kiểm tra, chưa đăng.')
+        data['players'] = data['videos']
+        data.update(files=deepcopy(selected), videos=[dict(local)])
+        if data['identity'] is None:
+            wait = 'ô xem trước chưa hiện tên Page.'
+        elif data['upload_complete'] and not data['busy']:
+            wait = ''
+        elif data['page_stage'] == 'loading' or not data['media']:
+            wait = 'Facebook đang tải video lên.'
+        elif data['page_stage'] == 'checking':
+            wait = 'Facebook đang kiểm tra bản quyền video.'
+        else:
+            wait = 'chưa thấy dòng "Your reel is safe to publish!" hoặc "You\'re good to go!" và nút Post sẵn sàng.'
+        return dialog, data, wait
+
+    def _page_composer_steps(self, tab, target, dialog, post, files, local, *, cancel=None, finished=None, progress=None):
+        """09/12/2026 (owner "duyệt"): the one video into Facebook's full-page composer, then its caption. Waits only;
+        the single Post click stays in publish. Returns (dialog, data) with `data['videos']` = the frozen video."""
+        inputs = dialog.locator('input[type="file"]')
+        suitable = [inputs.nth(i) for i in range(inputs.count())
+                    if 'video' in (inputs.nth(i).get_attribute('accept') or 'video').lower()]
+        if len(suitable) != 1:
+            raise ValueError('Không xác định được duy nhất ô tải video của trang tạo bài; chưa tải tệp.')
+        self._cancel(cancel, finished)
+        upload_input = suitable[0].element_handle()
+        if upload_input is None:
+            raise ValueError('Ô tải tệp vừa được Facebook thay đổi; chưa chọn lại tệp.')
+        try:
+            # The File metadata the page really received, read in its own input event before Facebook empties the picker.
+            upload_input.evaluate(r"""e => {
+                e.__teoSelectedFiles = [];
+                e.addEventListener('input', () => {
+                    e.__teoSelectedFiles = [...(e.files || [])].map(f => ({
+                        name:f.name,size:f.size,type:f.type,last_modified:f.lastModified}));
+                }, {once:true,capture:true});
+            }""")
+            upload_input.set_input_files([f['path'] for f in files], timeout=5000)
+            selected = upload_input.evaluate('e => e.__teoSelectedFiles || []')
+        finally:
+            upload_input.dispose()
+        if [(x['name'], x['size'], x['last_modified']) for x in selected] != [
+                (Path(x['path']).name, x['size'], x['mtime_ns']//1000000) for x in files]:
+            raise ValueError('Chưa xác nhận được tệp đã chọn đúng với video lưu trong lịch; không tự tải lại.')
+        if progress:
+            progress(f'Đã chọn video; đang chờ Facebook tải lên và kiểm tra bản quyền (tối đa {UPLOAD_WAIT_SECONDS//60} phút). '
+                     'Chưa bấm Đăng.')
+        deadline = time.monotonic()+UPLOAD_WAIT_SECONDS
+        said = player = None
+        while True:
+            self._cancel(cancel, finished)
+            dialog, data, wait = self._observe_page_composer(tab, target, local, selected)
+            if data:
+                player = player or next((video for video in data['players'] if video.get('src') and video.get('duration', 0) > 0
+                                         and video.get('width', 0) > 0 and video.get('height', 0) > 0), None)
+            if not wait:
+                break
+            if progress and wait != said:
+                progress('Đang chờ Facebook: '+wait+' Chưa bấm Đăng.')
+                said = wait
+            if time.monotonic() >= deadline:
+                raise ValueError(f'Video chưa sẵn sàng sau {UPLOAD_WAIT_SECONDS//60} phút: {wait} '
+                                 'Giữ Chrome để kiểm tra, không tự tải lại.')
+            yield dict(phase='preparing')
+            tab.wait_for_timeout(250)
+        length = data['media'][0]['length']
+        self._cancel(cancel, finished)
+        _caption_editor(dialog, 'ô mô tả thước phim').fill(post['body'], timeout=5000)
+        deadline = time.monotonic()+20
+        while True:
+            self._cancel(cancel, finished)
+            dialog, data, wait = self._observe_page_composer(tab, target, local, selected)
+            if not wait and data['media'][0]['length'] == length:
+                break
+            if time.monotonic() >= deadline:
+                raise ValueError('Sau khi ghi lời, hộp bài viết chưa sẵn sàng lại: '+(wait or 'độ dài video đã đổi.')+' Chưa bấm Đăng.')
+            yield dict(phase='preparing')
+            tab.wait_for_timeout(100)
+        # Frozen for the checks after posting: what Facebook's own player read from the file in this composer, else the file.
+        data['videos'] = [dict(player, poster='', source='facebook_player') if player
+                          else dict(local, src='', poster='', source='local_file')]
+        return dialog, data
+
+    def _wait_composer(self, tab, target, *, cancel=None, finished=None, timeout=10, later=False):
         deadline = time.monotonic()+timeout
         while True:
             self._cancel(cancel, finished)
             try:
-                return self._observe(tab, target)
-            except ValueError:
-                if time.monotonic() >= deadline:
+                return self._observe(tab, target, later=later)
+            except Exception as exc:
+                if not isinstance(exc, ValueError) and not _navigation_interrupted(exc) or time.monotonic() >= deadline:
                     raise
                 tab.wait_for_timeout(100)
 
@@ -1783,8 +2032,10 @@ class BrowserPagePublisher:
                              'Chrome giữ nguyên để kiểm tra; chưa nhập hoặc bấm Đăng.')
         opener = visible[0]
         self._cancel(cancel, finished)
+        self._safe_page(tab, target)  # Still the saved Page: only then may a full-page composer in this tab be its own.
+        tab._teodub_composer_page = target['page_id'] if not _page_composer(tab.url) else None
         opener.click(timeout=5000)
-        return self._wait_composer(tab, target, cancel=cancel, finished=finished)
+        return self._wait_composer(tab, target, cancel=cancel, finished=finished, timeout=COMPOSER_OPEN_SECONDS, later=True)
 
     def prepare(self, context, account_id, page_key, post_id, *, cancel=None, finished=None, progress=None, schedule_at=None):
         return self._run_steps(self.prepare_steps(context, account_id, page_key, post_id, schedule_at=schedule_at,
@@ -1841,11 +2092,25 @@ class BrowserPagePublisher:
                 dialog, data = self._open_composer(tab, target, cancel=cancel, finished=finished)
                 if _body(data['body']) or data['files'] or data['preview_count']:
                     raise ValueError('Hộp bài viết có nội dung/tệp từ trước. Giữ nguyên để bạn kiểm tra; Tèo không ghi đè.')
+                page_composer = _page_composer(tab.url)
+                if page_composer:  # 09/12/2026: Facebook's full-page composer. Refusals here come before anything is typed.
+                    if post['kind'] != 'video' or len(files) != 1:
+                        raise ValueError('Facebook mở trang tạo bài mới (/post/create); ở trang này Tèo mới đăng được bài một video. '
+                                         'Chưa nhập, chưa tải, chưa bấm Đăng.')
+                    if schedule_at is not None:
+                        raise ValueError('Facebook mở trang tạo bài mới (/post/create); Tèo chưa hẹn giờ Facebook được ở trang này. '
+                                         'Chưa nhập, chưa tải, chưa bấm Lên lịch.')
+                    local_video = _local_video(files[0]['path'])
                 editor = _one_visible(dialog.locator('[role="textbox"][contenteditable="true"],textarea'), 'ô nội dung bài viết')
                 self._cancel(cancel, finished)
                 composer_changed = True
-                editor.fill(post['body'], timeout=5000)
-                if files:
+                if page_composer:
+                    upload_started = True
+                    dialog, data = yield from self._page_composer_steps(tab, target, dialog, post, files, local_video,
+                        cancel=cancel, finished=finished, progress=progress)
+                else:
+                    editor.fill(post['body'], timeout=5000)
+                if files and not page_composer:
                     if progress:
                         progress('Đang tải tệp bạn đã duyệt vào hộp bài viết. Chưa đăng công khai…')
                     inputs = dialog.locator('input[type="file"]')
@@ -1932,7 +2197,9 @@ class BrowserPagePublisher:
                                     f'{UPLOAD_WAIT_SECONDS//60} phút. '+str(exc)) from exc
                             yield dict(phase='preparing')
                             tab.wait_for_timeout(250)
-                if data.get('reel_stage') == 'edit':
+                if page_composer:
+                    pass  # Read again after its caption by _page_composer_steps.
+                elif data.get('reel_stage') == 'edit':
                     self._observe_reel(tab, target, REEL_EDIT_NAMES, data['videos'])
                 elif files and post['kind'] == 'video':
                     dialog, data = self._observe_upload_stage(tab, target, retained_upload,
@@ -1968,7 +2235,7 @@ class BrowserPagePublisher:
                 if schedule_at is not None:
                     if not reel or post['kind'] != 'video':
                         raise ValueError('Hẹn giờ trên Facebook chỉ dùng cho video thước phim; chưa hẹn, chưa bấm Đăng.')
-                    dialog, data, schedule_summary = self._choose_schedule(tab, target, dialog, data, schedule_at,
+                    dialog, data, schedule_summary = self._choose_schedule(tab, target, dialog, data, schedule_at, post_id=post_id,
                         cancel=cancel, finished=finished, progress=progress)
                     if not _same_body(data['body'], post['body']):
                         raise ValueError('Lời thước phim khác bản nháp sau khi chọn lịch; chưa bấm Lên lịch.')
@@ -2000,6 +2267,8 @@ class BrowserPagePublisher:
                         snapshot['composer']['preview_observation'] = data['preview_observation']
                 elif post_settings:
                     snapshot['composer']['layout'] = 'post_settings'
+                elif page_composer:
+                    snapshot['composer'].update(layout='page_composer', media_length=data['media'][0]['length'])
                 result = self.store.save_browser_review(account_id, page_key, post_id, snapshot)
                 self._bindings(context)[self._key(account_id, page_key, post_id)] = dict(tab=tab, snapshot=deepcopy(snapshot))
                 if progress:
@@ -2105,8 +2374,9 @@ class BrowserPagePublisher:
                         raise ValueError(f'Đã bấm Lên lịch một lần nhưng sau {SCHEDULE_ACCEPT_SECONDS} giây hộp bài viết vẫn mở; '
                                          'chưa chắc Facebook đã nhận lịch. Kiểm tra mục Nội dung đã lên lịch của Page; Tèo không bấm lại.')
                     return self._pause_result_verification(account_id, page_key, post_id,
-                        message=f'Đã hẹn trên Facebook: đăng lúc {datetime.fromtimestamp(float(scheduled_for)):%H:%M %d/%m/%Y}. '
-                                'Facebook đã đóng hộp bài sau một lần bấm Lên lịch; không tự gửi lại.')
+                        message=f'Đã bấm Lên lịch trên Facebook: đăng lúc {datetime.fromtimestamp(float(scheduled_for)):%H:%M %d/%m/%Y}. '
+                                'Facebook đã đóng hộp bài; Tèo sẽ kiểm tra lại trên Facebook, không tự gửi lại.'
+                                + self._left_on_screen(tab, post_id))
                 # Facebook holds the post behind this prompt until it is dismissed; this never re-clicks Publish.
                 # With result checks on, the observer below keeps looking for it inside its own deadline;
                 # only the paused path has no observer, so it alone waits here.

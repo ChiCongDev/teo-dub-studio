@@ -7,6 +7,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from teodub.campaign import read_json
+from teodub.campaign_moved import campaign_place
 from teodub.page_schedule import campaign_video_source, display_time
 from teodub.page_schedule_ui import future_time
 
@@ -17,9 +18,10 @@ def campaign_choices(data_dir):
     if not root.is_dir():
         return result
     for directory in root.iterdir():
-        if not directory.is_dir() or directory.is_symlink() or not re.fullmatch(r'[0-9a-f]{32}', directory.name):
+        if not directory.is_dir() or not re.fullmatch(r'[0-9a-f]{32}', directory.name):
             continue
         try:
+            campaign_place(data_dir, directory)  # 03/12/2026: a campaign moved to another drive is listed too.
             manifest = read_json(directory / 'campaign.json')
             if manifest.get('id') != directory.name or manifest.get('archived_at'):
                 continue

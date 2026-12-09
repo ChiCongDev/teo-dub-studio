@@ -345,13 +345,14 @@ class AutoControllerTests(unittest.TestCase):
             answer['plan']['items'][0]['due_at'] = '2031-01-01T10:00:00+07:00'
             return answer, usage
         self.invoke.side_effect = wrong
-        self.cycle()
+        for _ in range(page_ai.AUTO_SLIP_LIMIT):  # 09/12/2026 (owner): wrong answers stop it only after some turns in a row.
+            self.cycle()
         self.assertEqual(self.schedules(), [])
         self.assertEqual(self.runs()[0]['state'], 'needs_attention')
         config = self.store.policy(self.account, self.page)['config']
         self.assertIs(config['auto_campaign'], False)
         self.cycle()
-        self.assertEqual(self.invoke.call_count, 1)
+        self.assertEqual(self.invoke.call_count, page_ai.AUTO_SLIP_LIMIT)
 
     def test_ai_failure_stops_auto_mode_and_never_retries(self):
         self.start()

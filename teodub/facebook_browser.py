@@ -177,6 +177,33 @@ def open_facebook_browser(profile_dir, *, url=FACEBOOK_HOME, cancel=None, finish
                 except Exception as exc:  # A failed read never touches posting; the owner just sees why.
                     notify('insights_done', dict(fields, message='Chưa lấy được số liệu: '+(str(exc) or type(exc).__name__), ok=False))
 
+            def schedule_check(command):
+                """Owner 08/12/2026: are the posts Tèo scheduled on Facebook in Facebook's own list (read only)? Always answers."""
+                fields = dict(account_id=command.get('account_id', ''), page_key=command.get('page_key', ''))
+                try:
+                    data_dir, wanted = command.get('data_dir'), command.get('wanted')
+                    again, posted, proof = (command.get(name) or [] for name in ('again', 'posted', 'proof'))
+                    if (not isinstance(data_dir, str) or not data_dir or not isinstance(wanted, list) or not (wanted or posted)
+                            or not all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{32}', v) for v in fields.values())
+                            or not all(isinstance(item, dict) and isinstance(item.get('id'), str) and isinstance(item.get('body'), str)
+                                       and type(item.get('at')) in (int, float) for item in wanted)):
+                        raise ValueError('Yêu cầu kiểm tra lịch trên Facebook thiếu tài khoản/Page/bài hợp lệ.')
+                    if (not isinstance(again, list) or not all(isinstance(ident, str) for ident in again)
+                            or not all(isinstance(part, list) and all(
+                                isinstance(item, dict) and isinstance(item.get('id'), str) and isinstance(item.get('body'), str)
+                                and type(item.get(moment)) in (int, float) for item in part)
+                                for part, moment in ((posted, 'since'), (proof, 'until')))):
+                        raise ValueError('Yêu cầu kiểm tra lịch trên Facebook thiếu bài đối chiếu hợp lệ.')
+                    if FacebookAccounts(data_dir).profile_directory(fields['account_id']).resolve() != directory:
+                        raise ValueError('Yêu cầu thuộc hồ sơ/tài khoản khác; chưa kiểm tra lịch trên Facebook.')
+                    from teodub.facebook_schedule_check import check
+                    result = check(context, data_dir, fields['account_id'], fields['page_key'], wanted, again=again, posted=posted,
+                                   proof=proof, cancel=cancel, finished=finished, progress=lambda message: notify('progress', message))
+                    notify('fb_schedule_checked', dict(fields, ok=True, message='', **result))
+                except Exception as exc:  # A failed look changes nothing; Tèo looks again later.
+                    from teodub.chrome_errors import brief
+                    notify('fb_schedule_checked', dict(fields, ok=False, message=brief(str(exc)) or type(exc).__name__))
+
             def navigate(target, *, initial=False, navigation_id=None, request_cancel=None, expires_at=None):
                 target = facebook_browser_url(target)
                 def navigation(state, message):
@@ -304,6 +331,8 @@ def open_facebook_browser(profile_dir, *, url=FACEBOOK_HOME, cancel=None, finish
                                 page_post(target)
                             elif isinstance(target, dict) and target.get('action') == 'read_insights':
                                 page_insights(target)
+                            elif isinstance(target, dict) and target.get('action') == 'check_facebook_schedule':
+                                schedule_check(target)
                             elif isinstance(target, dict) and target.get('action') == 'load_pages':
                                 from teodub.facebook_page_discovery import read_managed_pages
                                 load_id = target.get('request_id')

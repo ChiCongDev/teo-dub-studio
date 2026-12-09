@@ -296,12 +296,38 @@ class AutoRetryTests(unittest.TestCase):
         self.assertEqual(self.store.auto_retries(row['id']), [])
         self.assertNotEqual(self.store.get(row['id'])['state'], 'armed')
 
-    def test_a_facebook_schedule_send_is_not_posted_again_here(self):
+    def facebook_send_stopped(self, at):
         row = self.ready_for_validation(self.schedule())
-        self.controller.fb_runs[row['id']] = time.time()+7200
-        self.stop_in_prepare(row)
+        self.controller.fb_runs[row['id']] = at
+        self.stop_in_prepare(row, 'Chưa hẹn: nút Lựa chọn lịch đăng bị một ô của Facebook che hơn 30 giây. Bài CHƯA gửi lên Facebook.')
         self.tick(); self.tick()
-        self.assertEqual(self.store.get(row['id'])['state'], 'needs_attention')
+        return self.store.get(row['id'])
+
+    def test_08_12_a_facebook_schedule_send_stopped_before_its_click_is_posted_by_teo_at_its_own_time(self):
+        """Owner 08/12/2026 (Video 75, Thích ăn ngon): "Bài chưa gửi được như Video 75 thì Tèo tự đăng đúng giờ"."""
+        at = float(int(time.time())+7200)
+        row = self.facebook_send_stopped(at)
+        self.assertEqual((row['state'], row['due_at']), ('armed', at))
+        self.assertIn('Tèo tự đăng bài này lúc', row['message'])
+        self.assertIn('bị một ô của Facebook che', row['message'])
+        self.assertEqual(len(self.store.auto_retries(row['id'])), 1)
+        self.assertEqual((self.controller.fb_runs, self.controller.facebook_unsent), ({}, {}))  # A usual post of Tèo's own now.
+
+    def test_08_12_when_its_time_is_over_teo_posts_it_15_minutes_later(self):
+        started = time.time()
+        row = self.facebook_send_stopped(started+20)
+        self.assertEqual(row['state'], 'armed')
+        self.assertGreaterEqual(row['due_at'], started+AUTO_RETRY_SECONDS)
+
+    def test_a_facebook_schedule_send_whose_button_was_clicked_is_never_posted_again(self):
+        row = self.to_publish(self.ready_for_validation(self.schedule()))
+        self.controller.fb_runs[row['id']] = time.time()+7200
+        for state in ('submitting', 'processing', 'unknown'):
+            self.store.activity.transition(*self.scope(row), state, 'fixture '+state)
+        self.request(row).update(state='error', message='Đã bấm Lên lịch một lần; hộp bài vẫn mở.')
+        self.tick(); self.tick(); self.tick()
+        after = self.store.get(row['id'])
+        self.assertEqual((after['state'], after['post_id']), ('needs_attention', row['post_id']))
         self.assertEqual(self.store.auto_retries(row['id']), [])
 
     def test_no_new_attempt_while_teo_restarts(self):

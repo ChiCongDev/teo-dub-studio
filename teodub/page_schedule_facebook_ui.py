@@ -11,6 +11,7 @@ from teodub import page_schedule_facebook as fb
 from teodub.page_schedule import LOCAL_TIME
 
 TITLE = 'Hẹn giờ đăng trên Facebook'
+CHECK_KEEP_MINUTES = 5  # A post of the account due this soon goes before a look at Facebook's list.
 LISTED = 14
 
 
@@ -102,6 +103,47 @@ def turn_off(tab):
     return True
 
 
+def start_check(tab, account_id, page_key, wanted, *, again=(), posted=(), proof=()):
+    """08/12/2026 (owner): look for `wanted` in the Page's Scheduled list on Facebook, in the account's Chrome (read only).
+    `again`, `posted`, `proof`: see facebook_schedule_check.check.
+
+    Returns 'queued', 'busy' (Chrome is doing something else: asked again soon) or 'failed' (Chrome did not open)."""
+    from teodub.facebook_ui import FACEBOOK_HOME
+    studio = tab.studio
+    if tab.destroyed or studio.closing or studio.closed or getattr(studio, 'restart_draining', False):
+        return 'busy'
+    session = tab.sessions.get(account_id)
+    open_now = bool(session and session.pending)
+    if open_now and (not session.opened or session.loading_pages or session.finished.is_set() or session.cancel.is_set()
+                     or session.insights_running or session.facebook_checks
+                     or any(item['state'] in {'queued', 'running', 'verifying'} for item in session.post_actions.values())):
+        return 'busy'
+    if tab.schedule_busy_within(account_id, CHECK_KEEP_MINUTES) or not open_now and tab.shopee_open(account_id):
+        return 'busy'
+    if not open_now:
+        if not tab.open_browser(FACEBOOK_HOME, account_id=account_id):
+            return 'failed'
+        session = tab.sessions[account_id]
+        session.auto_close = True
+    session.commands.put(dict(action='check_facebook_schedule', data_dir=str(studio.data_dir), account_id=account_id,
+                              page_key=page_key, wanted=wanted, again=list(again), posted=list(posted), proof=list(proof)))
+    session.facebook_checks += 1
+    tab.refresh_buttons()
+    return 'queued'
+
+
+def check_ended(tab, account_id, value):
+    """Chrome's answer about the Scheduled list (or that it closed). Never raises: it comes in the middle of Chrome's other messages."""
+    try:
+        scheduler = tab.get_page_scheduler().facebook
+        if scheduler is not None:
+            scheduler.checked(account_id, value)
+        refresh_note(tab)
+        tab.refresh_posts_today()
+    except Exception as exc:
+        tab.chrome_log(account_id, 'Hẹn giờ Facebook: chưa ghi được kết quả kiểm tra: '+str(exc)[:200])
+
+
 def enabled(tab, page):
     try:
         return bool(page and fb.entry(tab.get_page_scheduler().store, page['account_id'], page['id']).get('enabled'))
@@ -144,4 +186,53 @@ def notice(tab, title, text):
     ttk.Button(frame, text='Đã hiểu', command=window.destroy).pack(anchor='e', pady=(12, 0))
     window.attributes('-topmost', True)
     tab.facebook_schedule_window = window
+    return window
+
+
+def alert(tab, kind, title, text, *, choices=(), tail='', again=None, closed=None):
+    """A message window the owner has to answer (08/12/2026). It does not stop Tèo. Another message does not take its place; the next one
+    of the same `kind` does, and says everything this one said.
+
+    choices: [(id, text)], each a ticked box, with the buttons "Hẹn lại" (again(ids still ticked)) and "Bỏ qua". Without: "Đã hiểu".
+    closed(): the owner answered it, whichever way."""
+    windows = tab.__dict__.setdefault('facebook_alerts', {})
+    old = windows.get(kind)
+    try:
+        if old is not None and old.winfo_exists():
+            old.destroy()
+    except tk.TclError:
+        pass
+    window = windows[kind] = tk.Toplevel(tab)
+    window.title(title)
+    window.transient(tab.winfo_toplevel())
+    window.resizable(False, False)
+    frame = ttk.Frame(window, padding=16)
+    frame.pack(fill='both', expand=True)
+    ttk.Label(frame, text=text, wraplength=520, justify='left').pack(anchor='w')
+    boxes = []
+    for ident, words in choices:
+        ticked = tk.BooleanVar(window, True)
+        ttk.Checkbutton(frame, text=words, variable=ticked).pack(anchor='w', pady=(6, 0))
+        boxes.append((ident, ticked))
+    if tail:
+        ttk.Label(frame, text=tail, wraplength=520, justify='left').pack(anchor='w', pady=(10, 0))
+
+    def answer(send):
+        picked = [ident for ident, ticked in boxes if ticked.get()]
+        window.destroy()
+        try:
+            if closed:
+                closed()
+            if send and picked:
+                again(picked)
+        except (OSError, ValueError, KeyError) as exc:
+            messagebox.showerror(title, 'Chưa lưu được: '+str(exc), parent=tab)
+    buttons = ttk.Frame(frame)
+    buttons.pack(anchor='e', pady=(12, 0))
+    window.answers = {}
+    for name, send in ((('Hẹn lại', True), ('Bỏ qua', False)) if boxes else (('Đã hiểu', False),)):
+        window.answers[name] = ttk.Button(buttons, text=name, command=lambda send=send: answer(send))
+        window.answers[name].pack(side='left', padx=(6, 0))
+    window.protocol('WM_DELETE_WINDOW', lambda: answer(False))
+    window.attributes('-topmost', True)
     return window

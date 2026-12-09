@@ -66,17 +66,19 @@ def posts_today_text(rows, start, end, label_of=None):
     Owner 23/11/2026: counted by what the schedule table SHOWS. ✘ only for "Cần kiểm tra" and "Dừng trước khi bấm Đăng — Facebook
     chưa nhận bài"; "Chưa xác minh đã đăng" is ✔; "Đã tạm dừng" is not counted. `label_of(row)` is the table's label of an attempt
     (page_schedule_recovery.attempt_label) or None."""
+    from teodub.page_post_look import count_as as look_count
     from teodub.page_schedule_recovery import STOPPED_BEFORE_PUBLISH, UNVERIFIED
-    from teodub.page_schedule_facebook import POSTED_LABEL, WAITING_LABEL
+    from teodub.page_schedule_facebook import count_as
     counts = [0, 0, 0]
     for row in rows:
         if not start <= float(row['due_at']) < end:
             continue
         special = label_of(row) if label_of else None
-        if special and special.startswith(WAITING_LABEL):  # 26/11/2026: scheduled on Facebook, its time not reached yet.
-            slot = 2
-        elif special == POSTED_LABEL:
-            slot = 0
+        facebook = look_count(special)  # 08/12/2026: a post Tèo looked for on its Page.
+        if facebook is None:
+            facebook = count_as(special)  # 26/11 + 08/12/2026: a post scheduled on Facebook (waiting, posted, or not there at all).
+        if facebook is not None:
+            slot = facebook
         elif special == STOPPED_BEFORE_PUBLISH:
             slot = 1
         elif special == UNVERIFIED:
@@ -116,6 +118,7 @@ class BrowserSession:
     restart_error: str = ''
     stalled: dict = field(default_factory=dict)  # A started request that timed out and has not reported back.
     insights_running: int = 0  # Views-number reads queued or running in this account's Chrome.
+    facebook_checks: int = 0  # 08/12/2026: looks at Facebook's Scheduled list queued or running in this account's Chrome.
     auto_close: bool = False  # Tèo opened this Chrome for its own work; it closes it when that work is done.
     owner_used_at: float = 0.0  # time.monotonic() of the owner's last 'open this page' in this Chrome (0: never).
     close_retry: bool = False  # A later re-check of closing is already planned.
@@ -548,6 +551,45 @@ class FacebookTab(ttk.Frame):
         self.refresh_facebook_schedule_note()
         return window
 
+    def check_facebook_schedule(self, account_id, page_key, wanted, **again):
+        """Called by the Facebook scheduler (08/12/2026): are these posts in Facebook's Scheduled list? 'queued', 'busy' or 'failed'."""
+        from teodub import page_schedule_facebook_ui
+        return page_schedule_facebook_ui.start_check(self, account_id, page_key, wanted, **again)
+
+    def post_look_notice(self, title, text, closed):
+        """Called by the Facebook scheduler (08/12/2026): posts not seen on their Page. Stays until the owner presses "Đã hiểu"."""
+        if self.destroyed:
+            return None
+        from teodub import page_schedule_facebook_ui
+        return page_schedule_facebook_ui.alert(self, 'absent', title, text, closed=closed)
+
+    def facebook_lost_notice(self, title, text, choices, tail, again, closed):
+        """Called by the Facebook scheduler (08/12/2026): scheduled posts Facebook no longer has, with the button "Hẹn lại"."""
+        if self.destroyed:
+            return None
+        from teodub import page_schedule_facebook_ui
+        window = page_schedule_facebook_ui.alert(self, 'lost', title, text, choices=choices, tail=tail, again=again, closed=closed)
+        self.refresh_facebook_schedule_note()
+        return window
+
+    def look_after_post(self, account_id):
+        """08/12/2026 (owner): after a post, Tèo looks for it on its Page. Queued just before the account's numbers are read, in the same
+        Chrome; when it cannot be now, the scheduler asks for it again by itself. Never raises: a look never gets in the way."""
+        try:
+            scheduler = self.get_page_scheduler().facebook
+            if scheduler is not None:
+                scheduler.look_now(account_id)
+        except Exception as exc:
+            self.chrome_log(account_id, 'Kiểm tra sau khi đăng: chưa vào xem được: '+str(exc)[:200])
+
+    def facebook_check_waiting(self, account_id):
+        """True while a look at Facebook's Scheduled list is still to do soon: Tèo keeps the Chrome it opened. Never raises."""
+        try:
+            scheduler = self.get_page_scheduler().facebook
+            return bool(scheduler is not None and scheduler.check_waiting(account_id))
+        except Exception:
+            return False
+
     def refresh_facebook_schedule_note(self):
         self.facebook_note_refreshed = time.monotonic()
         from teodub import page_schedule_facebook_ui
@@ -851,9 +893,10 @@ class FacebookTab(ttk.Frame):
             grouped = {}
             for row in store.list():
                 grouped.setdefault((row['account_id'], row['page_key']), []).append(row)
+            from teodub.page_post_look import label as look_label
             from teodub.page_schedule_facebook import label as facebook_label
-            return {key: posts_today_text(rows, start, start+86400,
-                                          lambda row: facebook_label(store, row) or attempt_label(store, row))
+            return {key: posts_today_text(rows, start, start+86400, lambda row: look_label(store, row) or facebook_label(store, row)
+                                          or attempt_label(store, row))
                     for key, rows in grouped.items()}
         except Exception:
             return {}
@@ -1091,6 +1134,8 @@ class FacebookTab(ttk.Frame):
             reason = 'đang Load Page'
         elif session.insights_running or not session.commands.empty():
             reason = 'còn việc lấy số liệu'
+        elif session.facebook_checks or self.facebook_check_waiting(account_id):
+            reason = 'còn việc kiểm tra bài đã hẹn trên Facebook'
         elif any(item['state'] in {'queued', 'running', 'verifying'} for item in session.post_actions.values()):
             reason = 'còn bài đang đăng'
         elif any(item['state'] not in {'opened', 'error'} for item in session.navigation.values()):
@@ -1213,6 +1258,7 @@ class FacebookTab(ttk.Frame):
                 continue
             wanted.append(key)
         pages, note = self.pages_after_post(account_id, entry['pages'])
+        self.look_after_post(account_id)
         if not self.request_insights(account_id, pages, wanted, auto=open_now, switch=True):
             if after_post_numbers.try_again(data_dir, account_id, entry):
                 self.chrome_log(account_id, 'Chưa mở được Chrome để lấy số liệu; thử lại sau %d phút.'
@@ -1669,6 +1715,7 @@ class FacebookTab(ttk.Frame):
             self.refresh_posts_today()
         if time.monotonic()-self.facebook_note_refreshed >= 2:
             self.refresh_facebook_schedule_note()
+        from teodub import page_schedule_facebook_ui
         for account_id, session in self.sessions.items():
             while True:
                 try:
@@ -1682,6 +1729,9 @@ class FacebookTab(ttk.Frame):
                     if session.insights_running:
                         self.numbers_chrome_closed(account_id)
                     session.insights_running = 0
+                    if session.facebook_checks:
+                        session.facebook_checks = 0
+                        page_schedule_facebook_ui.check_ended(self, account_id, dict(ok=False, message='Chrome đóng giữa chừng'))
                     if session.loading_pages:
                         session.page_load_status = 'Load Page bị gián đoạn trước khi lưu danh sách. Chọn Load Page lại; Page cũ được giữ.'
                     session.loading_pages = False
@@ -1752,6 +1802,10 @@ class FacebookTab(ttk.Frame):
                             self.refresh_buttons()
                     if not session.insights_running:
                         self.numbers_read_ended(account_id)
+                    self.close_if_idle(account_id)
+                elif kind == 'fb_schedule_checked':
+                    session.facebook_checks = max(0, session.facebook_checks-1)
+                    page_schedule_facebook_ui.check_ended(self, account_id, value)
                     self.close_if_idle(account_id)
                 elif kind == 'navigation':
                     if isinstance(value, dict) and value.get('request_id') in session.navigation:

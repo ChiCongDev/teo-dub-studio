@@ -91,8 +91,9 @@ def _untouched_removed_post(schedule, post):
 def _bound_source(data_dir, directory, manifest, item, source):
     number = item['number']
     ident = manifest['id']
-    if (directory.parent != data_dir/'campaigns' or directory.name != ident or
-            not re.fullmatch(r'[0-9a-f]{32}', ident) or directory.is_symlink() or
+    from teodub.campaign_moved import campaign_place  # 03/12/2026: also a campaign moved to another drive.
+    if (directory.name != ident or not re.fullmatch(r'[0-9a-f]{32}', ident) or
+            campaign_place(data_dir, data_dir/'campaigns'/ident)[1] != directory or
             manifest.get('archived_at')):
         raise ValueError('Chiến dịch không còn khớp dữ liệu đã lưu.')
     if (source.get('key') != f'{ident}:{number}' or
@@ -233,10 +234,15 @@ def campaign_posting_statuses(data_dir, directory, manifest):
     items = manifest.get('items') or []
     empty = 'Chưa có lịch đăng từ video này trong Tèo. Bài đăng thủ công ngoài Tèo chưa được kiểm tra.'
     summaries = {item['number']: _summary(NOT_POSTED, empty) for item in items}
-    data_dir, directory = Path(data_dir).resolve(), Path(directory).resolve()
+    data_dir = Path(data_dir).resolve()
+    from teodub.campaign_moved import campaign_place  # 03/12/2026: also a campaign moved to another drive.
+    try:
+        _, directory = campaign_place(data_dir, directory)
+    except (OSError, ValueError):
+        directory = None
     ident = manifest.get('id', '')
     if (not isinstance(ident, str) or not re.fullmatch(r'[0-9a-f]{32}', ident) or
-            directory.parent != data_dir/'campaigns' or directory.name != ident):
+            directory is None or directory.name != ident):
         return {number: _summary(ATTENTION, 'Không đọc được định danh chiến dịch để đối chiếu lịch đăng.')
                 for number in summaries}
     path = data_dir/'page-publishing'/'schedules.sqlite3'

@@ -14,8 +14,9 @@ def effective_job(directory, item):
     directory = Path(directory).resolve()
     if type(item['number']) is not int or item['number'] < 1:
         raise ValueError('Số thứ tự video không hợp lệ.')
+    from teodub.campaign_moved import same_place  # 03/12/2026: saved paths of a campaign moved to another drive.
     base = directory/'jobs'/f'{item["number"]:04}'
-    if Path(item['job']) != base:
+    if not same_place(item['job'], base):
         raise ValueError('Phiên video không khớp chiến dịch.')
     _plain_path(directory/'jobs')
     _plain_path(base)
@@ -23,10 +24,10 @@ def effective_job(directory, item):
     if not revision:
         return base
     path = Path(revision)
-    if path.parent != base/'revisions' or not re.fullmatch(r'[0-9a-f]{32}', path.name):
+    if not same_place(path.parent, base/'revisions') or not re.fullmatch(r'[0-9a-f]{32}', path.name):
         raise ValueError('Phiên cấu hình mới không thuộc video này.')
     _plain_path(base/'revisions')
-    return _plain_path(path)
+    return _plain_path(base/'revisions'/path.name)
 
 
 def validate_settings(settings):

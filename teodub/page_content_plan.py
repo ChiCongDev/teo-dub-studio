@@ -238,8 +238,7 @@ class ContentPlanStore:
         if not match or int(match.group(2)) > 1000:
             raise ValueError('Mã video chiến dịch không hợp lệ.')
         directory = self.data_dir/'campaigns'/match.group(1)
-        if directory.is_symlink():
-            raise ValueError('Không dùng thư mục liên kết thay cho chiến dịch đã lưu.')
+        # 03/12/2026: a campaign moved to another drive (same-name link) is accepted; campaign_video_source checks it.
         source = campaign_video_source(self.data_dir, directory, int(match.group(2)))
         if source['key'] != video_key:
             raise ValueError('Mã video không khớp chiến dịch đã lưu.')
@@ -258,7 +257,7 @@ class ContentPlanStore:
         dated = []
         for path in root.iterdir():
             try:
-                if path.is_dir() and not path.is_symlink() and re.fullmatch(r'[0-9a-f]{32}', path.name):
+                if path.is_dir() and re.fullmatch(r'[0-9a-f]{32}', path.name):  # A moved campaign's link is checked below.
                     dated.append((path.stat().st_mtime, path))
             except OSError:
                 continue

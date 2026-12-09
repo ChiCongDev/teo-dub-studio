@@ -15,8 +15,10 @@ SAFE_SECONDS = 900  # An appointment this close to its time is left alone so not
 
 def campaign_likes(data_dir, source, cache):
     """The like count saved for the campaign video of a schedule's source, or None."""
-    directory = Path(str(source.get('campaign', ''))).resolve()
-    if directory.parent != (Path(data_dir)/'campaigns').resolve():
+    from teodub.campaign_moved import campaign_place  # 03/12/2026: also a campaign moved to another drive.
+    try:
+        _, directory = campaign_place(data_dir, source.get('campaign', ''))
+    except (OSError, ValueError):
         return None
     if directory not in cache:
         try:
