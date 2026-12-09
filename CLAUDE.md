@@ -57,6 +57,10 @@ Other venvs: `.venv-inpaint` (STTN GPU inpaint), `.venv-web` (Flask).
 | Link drop-down (13/11) | `campaign_tabs_ui.CampaignArea` (`mode`, `set_mode`, `sync_list`, `picked`, `list_mode` in campaign-tabs.json). Display only: the notebook stays the source, hidden links keep running/refreshing. |
 | Stuck account menu (12/11) | `facebook_page_identity._selector(recover=True)` / `_read_selector` / `_MenuStuck` / `_close_menu` / `_save_picture`: skeleton menu -> Esc + reopen x2 -> one reload -> stop with a picture. Only in a tab without a composer; no click, no Publish. |
 | Slow-Facebook waits / stopped before Publish (02/11) | `facebook_web_post` (`OPENER_WAIT_SECONDS`, `_wait_openers`, `PAGE_READY_SECONDS`, `REEL_*`), `facebook_page_identity.SELECTOR_SECONDS`, `page_schedule_recovery.stopped_before_publish` (no submitting/processing event = no Publish click; may be recovered/re-planned). Waiting only: no new click, no retry of Publish. |
+| Post anyway (30/11) | `facebook_page_identity._open_home` (`ACTOR_CHECK_TRIES` 3 × `ACTOR_CHECK_SECONDS` 45 in `verify_page_actor`), `BrowserPagePublisher._attempt_unsent` + `_close_finished_tabs`, `PageScheduleController.fail(stopped=)` / `unsent_retries` / `_retry_unsent`, `page_schedule_recovery.recover(automatic=)` / `auto_retries` / `AUTO_RETRY_LIMIT`. Tests `test_page_post_anyway`. |
+| Full-page composer /post/create (09/12) | `facebook_web_post`: `PAGE_COMPOSER_PATH`, `_page_composer`, `_safe_page` (tab sent there from the verified Page: `_teodub_composer_page`), `_observe(later=)`, COMPOSER_SCRIPT `media`/`page_stage`, `_observe_page_composer`, `_page_composer_steps`, `_local_video` (PyAV length/size vs Facebook's printed length), layout `page_composer` + `media_length`. One video only; Facebook schedule and text/image posts stop before typing. Tests `test_page_full_composer` |
+| Hẹn giờ đăng trên Facebook (26/11, 08/12) | `page_schedule_facebook` (blocks, scheduler, `facebook-schedule.json`, labels), `page_schedule_facebook_ui`, `facebook_web_post._choose_schedule` / `_schedule_taken`, `facebook_schedule_check` (08/12: reads Facebook's Scheduled list, read only; a row's `check` = seen/doubt/missing/unread; "Đã hẹn" only when seen). A missing post is scheduled again once: `_to_resend` / `_third_look` / `_send_again`, `read_published`, `send_missing_again`, row fields `resend` (look/sent/no), `resent_to`. Tests `test_facebook_schedule*`. |
+| Look after every post (08/12) | `page_post_look` (`post-checks.json`: what came of each post's look; labels), run by `page_schedule_facebook.FacebookScheduler` (`look_now`, `_checks`, `_posts_looked_for`, check value `lost`, `resend_lost`), read by `facebook_schedule_check.check(posted=)` / `read_published`, windows `page_schedule_facebook_ui.alert`. Read only; "đã thấy trên Page" is not a receipt, an absent or lost post is only reported. Tests `test_post_look`. |
 | Bulk re-plan of past appointments (30/10) | `page_schedule_replan.py` (+ `_ui`) and the button in `page_schedule_ui`: select many video rows -> new future times from the Page's daily times -> reschedule/recover -> `start_many`. Possibly-sent rows (submitted, publish/verify phase) are skipped, never moved. |
 | Open a link's channel (31/10) | Button "Mở kênh" on a link's tab (`campaign_tabs_ui.CampaignArea.open_channel`): runs `channel_login.open_chrome_login` on a thread in Tèo's own Chrome profile (`douyin-channel-browser/chrome`); look only, one window at a time, does not set `login_pending` so runs continue; holds the profile lock, so scans on that profile wait; `restart.busy_reasons` waits for it. |
 | Add new channel videos to a link (30/10) | `campaign_append.py` (+ `_ui`): button "Lấy thêm video mới…" on a link's tab re-reads the link's `discovery.channel`, keeps only videos no saved campaign has (`known_urls`/`split_known`), appends them after the last video (`append_videos`, campaign.json written last, old items untouched). While a rotation runs only a request (`append-*.json` in the queue folder) is left and `campaign_batch._absorb_appends` applies it between turns and renews the row's `config_identity` (the identity guard stays strict). Never write campaign.json from the desktop while its worker runs. |
@@ -74,7 +78,7 @@ Other venvs: `.venv-inpaint` (STTN GPU inpaint), `.venv-web` (Flask).
 | AI planning | `page_ai*` `page_content_*` `codex_chat` |
 | Channel autopilot | `channel_autopilot*` — Douyin channel → campaigns → Page AI sources (review mode only); see `SPEC-channel-autopilot.md` |
 | Fixed posting times | `page_ai.fixed_slots` + panel fields: owner picks first time/gap, AI writes captions only (validated) |
-| Auto mode from campaigns | `page_ai.auto_slots` + `PageAIController.auto_tick`; policy key `auto_campaign` (owner opt-in per Page: caption + auto-approve + auto-post) |
+| Auto mode from campaigns | `page_ai.auto_slots` + `PageAIController.auto_tick`; policy key `auto_campaign` (owner opt-in per Page: caption + auto-approve + auto-post). 09/12: `fit_videos` cuts the request to the videos that fit `MAX_CONTEXT`; `observe` keeps the videos the AI was not given waiting, so turns follow until none is left. 09/12: `usable_plan` keeps the right posts of a wrong answer, Tèo fills in `plan_id`, `AISlip` = no usable post, asked again up to `AUTO_SLIP_LIMIT`. Tests `test_page_ai_turns`, `test_page_ai_slips` |
 | Per-video posting times (28/10) | optional `slot_times` (panel checkbox "Đặt giờ riêng cho từng video"), mutually exclusive with `slot_start`/`slot_gap`; `fixed_slots`/`_owner_times` use the list directly, `auto_slots` dispatches to `_auto_slots_custom`: a time already passed today is owed and filled `AUTO_LEAD_SECONDS` after the video is ready (whole seconds — `math.ceil`, never a sub-second stamp, or the `isoformat(timespec='seconds')` round-trip in `context`/`validate_plan` refuses the plan), owed times spaced `AUTO_DEBT_GAP_SECONDS` (900s) apart |
 | Page AI panel flags | `page_ai_ui.HIDE_AI_SCHEDULE_CONTROLS` (19/10) and `HIDE_STRATEGY_LINK` (23/10, strategy chat row under the goal) hide owner-unused controls; code, stored values and the Kế hoạch tab link stay |
 | Video caption style | `page_ai.CAPTION_STYLE` (owner 23/10: 8–20 words, hook first, natural voice, no engagement bait, goals win) in `make_prompt`; `_dialogue_samples` spreads each video's dialogue over start/middle/end (`DIALOGUE_*`) |
@@ -108,6 +112,14 @@ Other venvs: `.venv-inpaint` (STTN GPU inpaint), `.venv-web` (Flask).
    submitted or whose result is unknown. No automatic retry, replay, or catch-up of missed
    schedules after restart. Re-posting only through the explicit user-confirmed flows
    (recovery / recreate / new attempt), which keep the old attempt and evidence intact.
+   Owner-approved exception (30/11/2026): a schedule whose Chrome step stopped with an error BEFORE any Publish click
+   (`page_schedule_recovery._eligible`, no submitting/processing/published event) gets Tèo's own new attempt
+   (`PageScheduleController._retry_unsent`, +`AUTO_RETRY_SECONDS` 900, at most `AUTO_RETRY_LIMIT` 3, `schedule_auto_retries`).
+   Owner 08/12/2026: also a "Hẹn giờ đăng trên Facebook" send that stopped BEFORE its "Lên lịch" click; Tèo posts it itself at
+   its own time (`facebook_unsent`). Never for a clicked/unknown-after-click attempt or a hand pause.
+   Owner 08/12/2026, the only exception after a click: a "Hẹn giờ đăng trên Facebook" post that Facebook does not have after
+   three looks (Scheduled list ×3, the last one also the published list, proven read) gets ONE fresh attempt at the same time
+   (`page_schedule_new_attempt.resend`, `schedule_resends`). Not sure → only reported.
 2. **Never claim "published" without a receipt**: numeric Page owner + full caption + matching
    video (duration/aspect), associated with that submission. Not from a button click, a closed
    form, a toast, or a Reel URL inferred from `content_id`. Ambiguity fails closed → unverified.
@@ -117,7 +129,8 @@ Other venvs: `.venv-inpaint` (STTN GPU inpaint), `.venv-web` (Flask).
 4. **Deploy only via the built-in safe restart.** Never kill the desktop or Chrome. If restart is
    blocked by an open Facebook composer, leave the composer alone and tell the user.
    (Owner 26/10: the publisher may close tabs it opened itself for a finished attempt; never a tab
-   showing an editor, one that does not answer, or one Tèo did not open.)
+   showing an editor, one that does not answer, or one Tèo did not open. Owner 30/11: except its own tab whose
+   attempt is over and never clicked Publish (`_attempt_unsent`), even with the composer open.)
 5. **No live side effects without explicit user approval in this session**: no real Facebook
    action, AI (Codex) call, Meta API call, schedule arming, or user-data edit. Tests use temp stores
    and offline Playwright fixtures; never point a test at the production data path.
@@ -128,8 +141,10 @@ Other venvs: `.venv-inpaint` (STTN GPU inpaint), `.venv-web` (Flask).
 8. **AI calls**: Codex CLI on the user's ChatGPT login (no paid API). No automatic model fallback or
    retry; at most one AI run per Page per day. One owner-approved exception (22/10): when at most
    `codex_translation.REPAIR_LIMIT` (3) lines of a translation batch come back empty/too long/Chinese,
-   one follow-up request for only those lines; still unusable → stop as before. Whisper: no silent
-   GPU→CPU fallback mid-job.
+   one follow-up request for only those lines; still unusable → stop as before. Second owner-approved
+   exception (09/12): a Page AI auto turn without a single usable post (`page_ai.AISlip`) is asked again
+   after about 5 minutes, at most `AUTO_SLIP_LIMIT` (3) such turns in a row, then the auto mode stops;
+   quota, timeout and other errors stop at once. Whisper: no silent GPU→CPU fallback mid-job.
 
 ## Reporting rules
 - Say "offline-tested" vs "live-verified" explicitly. Offline success never proves a real post.
@@ -165,9 +180,9 @@ Other venvs: `.venv-inpaint` (STTN GPU inpaint), `.venv-web` (Flask).
 
 ## Shipright state
 Level: L3 (production, operating) — HARDEN for Page publishing
-Active: Page ID auto-read in Load Page (18/11) released as 1.0.8; Tk repair done on the other PC (Tèo opens there)
-Next: owner updates the other PC (button), Load Page on A Cẩu Ngáo, saves settings; then a first real post to confirm the ID works for publishing (untested). Project is a git repo; work/ is ignored
-Last shipped: 1.0.8 auto Page ID -> signal: after Load Page every username Page shows a number in "Page ID" and the red "chuỗi số" line is gone; check by the owner on the other PC. Older pending: "Lấy thêm video mới…" (30/10)
-Last updated: 2026-11-18
+Active: 09/12 posting on Facebook's full-page composer /post/create (15:39), Page AI in turns (09:06) and one wrong post left out (10:20), 08/12 "Hẹn giờ Facebook" check (11:42), automatic re-schedule of a missing post (15:20) and a look after every post (17:08) installed on this PC (not released; the 03/12 campaign-on-D work is not released either). Before that: RELEASED 1.0.19 on 30/11 ~11:00 (commit 711af72 + d4208ca, release tool ran 3,549 tests, SHA verified on GitHub): 26/11 menu recovery, slow Page open, "post anyway" (30/11), and "Hẹn giờ đăng trên Facebook" (off unless a Page is turned on; its fixes 1–4 still await the owner's approval). This PC: post anyway installed 10:20 with Tèo closed, loads when Tèo opens
+Next: F2 PC and third PC press "Cập nhật phiên bản" while idle; F2: owner recreates Video 53 (Vợ Chồng A Lý) and Video 911 (Sài Thật Nói Thật, 29/11 19:00) with "Bỏ lượt cũ và tạo lịch mới…"; "Hẹn giờ đăng trên Facebook" fixes 1–4 await approval; Vợ Chồng A Lý numbers never read ("Chưa thấy số liệu sau 30 giây", since 27/11) — not investigated; Thế giới động vật owed-slot wording/rule (16:45) awaits the owner's choice; "Thích ăn ngon"/"Mẹ Thiên Nhiên" duplicate Page-name header
+Last shipped: 09/12 full-page composer -> signal: on tài khoản cá nhân a video post reaches "Đã bấm Đăng một lần" and is on the Page once with its caption; a stop "Video chưa sẵn sàng sau 15 phút" or "Facebook ghi video dài …" every time = the reader does not fit; check by 11/12 (first live post 09/12 15:53, Video 5: one Post click, the look after it saw 1/1 on the Page). 09/12 one wrong post left out -> signal: journal "Bỏ bài AI nhầm" with the other posts armed, and no auto mode switched off by a single slip; check by 16/12. 09/12 Page AI in turns -> signal: du lịch toàn cầu's "Chưa xếp lịch" goes 123 -> 0 in about 5 turns and no run says "vượt giới hạn"; check by 10/12. 08/12 look after every post -> signal: chrome-log.txt "Kiểm tra sau khi đăng: … thấy N/N bài vừa đăng trên Page" after every post; a post it calls absent is really not on the Page; "chưa xem được" every time = the published-list reader does not fit; check by 15/12 (live-verified 08/12 17:11–17:50: 8 lost posts of 03–07/12 found, all real). 08/12 automatic re-schedule -> signal: chrome-log.txt "tự hẹn lại N bài thiếu", then Facebook has exactly one such post; "chưa chắc bài thiếu đã đăng hay chưa" every time = the published-list reader does not fit the real page; check by 15/12. 08/12 Facebook schedule check -> signal: chrome-log.txt "Facebook có N/N bài vừa kiểm tra" after every block, and a post it calls missing is really absent on Facebook; "chưa kiểm tra được" every time = the list reader does not fit the real page; check by 15/12. 30/11 post anyway -> signal: rows read "Tèo tự đăng lại lúc … (lần n/3)" and then post; no row ends "Tài khoản đang có hộp soạn bài chưa đóng" because of Tèo's own leftover composer; a "đã tự đăng lại 3 lần" or a retry ending "Hộp bài viết có nội dung/tệp từ trước" = look again; check by 07/12 (F2 only after the release). 26/11 menu recovery and slow Page open -> check by 03/12. Older pending: 1.0.18 Shopee button, 1.0.16 numbers after post, 1.0.8 Page ID, "Lấy thêm video mới…" (30/10)
+Last updated: 2026-12-09
 Skills active: none installed; bundled: /security-review, /code-review (user-run), /run
 Registry: desktop app + browser automation + AI (Codex CLI)

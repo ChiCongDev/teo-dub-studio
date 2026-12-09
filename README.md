@@ -1,5 +1,91 @@
 # Tèo Dub Studio
 
+## Đăng video trên trang tạo bài mới của Facebook — 09/12/2026
+
+- Lỗi: từ chiều 09/12, với tài khoản cá nhân (Page du lịch toàn cầu), nút "What's on your mind?" mở **một trang riêng** (facebook.com/post/create) thay cho hộp tạo bài cũ. Tèo dừng bài với dòng "Facebook đã chuyển tab sang một trang không phải Page (/post/create)" (chưa bấm Đăng).
+- **Nay Tèo đăng video được ở trang mới:** chọn video → chờ Facebook tải xong và kiểm tra bản quyền xong ("You're good to go!" hoặc "Your reel is safe to publish!", tối đa 15 phút) → kiểm tra ô xem trước ghi đúng tên Page → so độ dài video Facebook ghi (ví dụ "4:24") với tệp trên máy → ghi lời vào ô "Describe your reel..." → bấm **Post một lần**. Khác Page, khác độ dài hay có hơn một video: dừng, không đăng.
+- **Chưa làm ở trang mới** (dừng trước khi nhập/bấm gì): "Hẹn giờ đăng trên Facebook" (bài đó Tèo tự đăng đúng giờ của nó) và bài chỉ có chữ/ảnh.
+- Hộp tạo bài cũ (các tài khoản Facebook chưa đổi) vẫn chạy như trước.
+
+## AI nhầm một bài thì chỉ bỏ bài đó — 09/12/2026
+
+Chỉ áp dụng cho "Tự động từ chiến dịch":
+
+- **AI nhầm bài nào, Tèo bỏ bài đó** (ví dụ một video bị dùng hai lần: bỏ cả hai bài). Các bài đúng vẫn lên lịch; video bị bỏ được xếp lại ở lượt sau.
+- **AI chép sai mã kế hoạch:** Tèo tự điền mã đúng, không hủy cả lượt nữa.
+- **Cả lượt không có bài nào dùng được:** Tèo tự hỏi lại AI sau khoảng 5 phút; nhầm **3 lượt liền** mới tắt ô "Tự động từ chiến dịch". Hết lượt AI, quá giờ hoặc lỗi khác vẫn tắt ngay như trước.
+
+## Page có nhiều video chờ: Tèo chia nhỏ cho AI và tự xếp tới hết — 09/12/2026
+
+- Lỗi: du lịch toàn cầu có 123 video chờ xếp lịch. Gói Tèo gửi AI (35 video kèm lời thoại) dài quá mức cho phép nên AI không chạy; từ 11/11 không video nào của món-ăn-ngon, video-trái-cây và demo được xếp thêm. Màn hình báo "Dữ liệu gửi AI vượt giới hạn".
+- **Nay:** mỗi lượt Tèo chỉ gửi **số video vừa mức** (khoảng 30), phần còn lại **tự xếp tiếp sau khoảng 5 phút**, tới khi hết. Dòng trạng thái ghi "Còn N video; Tèo tự xếp tiếp…". Video xong đúng lúc AI đang viết cũng được xếp ở lượt sau.
+- Một lượt mà AI không xếp được bài nào thì Tèo không hỏi lại AI cho đúng những video đó. Lượt AI bị lỗi vẫn tự tắt ô "Tự động từ chiến dịch" như trước.
+- Video được xếp theo thứ tự nguồn trong danh sách: hết nguồn trên rồi tới nguồn dưới.
+
+## Sau mỗi bài đăng, Tèo vào Facebook kiểm tra một lần — 08/12/2026
+
+- Khoảng **3 phút** sau mỗi bài (Tèo tự đăng hay Facebook tự đăng theo lịch), Tèo vào đúng Page đó xem một lần, cùng lúc lấy số liệu: **bài vừa đăng đã lên Page chưa**, và **các bài đã hẹn trên Facebook còn đủ không**. Chỉ xem, không bấm gì.
+- **Đủ hết:** bảng lịch ghi "Đã đăng — đã thấy trên Page", không hiện cửa sổ.
+- **Chưa thấy bài vừa đăng:** 15 phút sau xem lại. Vẫn chưa thấy thì hiện cửa sổ báo, bảng ghi "⚠ Chưa thấy trên Page" và cột Đăng hôm nay tính ✘. Tèo **không tự đăng lại** vì dễ trùng.
+- **Bài đã hẹn mà Facebook không còn** (xem hai lần): hiện cửa sổ có nút **"Hẹn lại"** và **"Bỏ qua"**. Có thể chính anh đã xóa bài đó nên Tèo không tự hẹn lại. Bấm "Hẹn lại" thì Tèo xem thêm một lần rồi hẹn lại đúng giờ cũ, một lần.
+- **Không đọc được Facebook:** thử tối đa 3 lần, rồi ghi "chưa kiểm tra được", không hiện cửa sổ.
+- Lúc đó Tèo đang tắt thì mở lên xem bù; lần đầu chạy, Tèo xem các bài trong **7 ngày** qua. Bài sắp đến giờ đăng trong 5 phút luôn được làm trước.
+
+## Hẹn giờ Facebook: bài thiếu thì Tèo tự hẹn lại — 08/12/2026
+
+- Bài Tèo đã bấm Lên lịch mà xem Facebook hai lần đều không có: khoảng 10 phút sau Tèo **xem thêm lần nữa**, cả mục Nội dung đã lên lịch lẫn mục Đã đăng.
+- Vẫn không có thì Tèo **tự hẹn lại đúng giờ cũ, chỉ một lần**. Quá sát giờ (Facebook không cho hẹn) hoặc Page đã tắt hẹn giờ thì **Tèo tự đăng** lúc đó, anh giữ Tèo mở.
+- Tèo **chỉ báo, không gửi** khi: đã hẹn lại một lần mà vẫn thiếu; không đọc đủ danh sách trên Facebook để chắc là không trùng; bài đã nằm trong mục Đã đăng; hoặc không còn kịp giờ.
+- Trong lúc dòng ghi "Tèo đang tự hẹn lại", **đừng đăng tay bài đó** kẻo trùng. Nếu Facebook hiện bài cũ quá trễ thì vẫn có thể trùng một bài.
+
+## Hẹn giờ Facebook: Tèo vào Facebook kiểm tra lại từng bài — 08/12/2026
+
+- Lỗi 08/12: Tèo ghi "Đã hẹn trên Facebook" cho 6 bài sắp đăng của du lịch toàn cầu, nhưng Facebook chỉ có 4 (thiếu Video 119 và Video 102). Cùng ngày, Video 75 (Thích ăn ngon) bị một ô của Facebook che nút nên chưa hẹn được, và không ai đăng.
+- **Nay:**
+  1. Gửi xong mỗi đợt, Tèo **mở mục Nội dung đã lên lịch của Page và tìm từng bài** (chỉ xem, không bấm gì). Không thấy thì 3 phút sau xem lại; vẫn không có thì **hiện cửa sổ báo thiếu bài nào** và cách đăng lại.
+  2. **Chỉ ghi "Đã hẹn trên Facebook" khi thấy bài có thật.** Chưa xem thì ghi "Đã bấm hẹn — chờ kiểm tra trên Facebook"; thiếu thì ghi "⚠ Facebook CHƯA có bài này" và tính ✘ ở cột Đăng hôm nay. Dòng ghi chú của Page có thêm "✔ Facebook có đủ N bài" hoặc "⚠ Facebook đang thiếu N bài".
+  3. Bài **dừng trước khi bấm Lên lịch** (như Video 75) thì **Tèo tự đăng đúng giờ của bài đó** (đã qua giờ thì 15 phút sau). Cần mở Tèo lúc đó.
+  4. Nút Lựa chọn lịch đăng bị che thì Tèo chờ tới 30 giây rồi mới dừng (trước là 10 giây).
+- Bài **đã bấm Lên lịch** mà Facebook không có: xem mục "bài thiếu thì Tèo tự hẹn lại" ở trên (bản đầu ngày 08/12 chỉ báo).
+- Không đọc được danh sách trên Facebook 3 lần thì Tèo báo anh tự vào xem, không nói là thiếu.
+- Khi mở Tèo, những bài đã hẹn từ trước cũng được kiểm tra (sau khoảng 1 phút, Tèo tự mở Chrome của tài khoản).
+
+## Bài chưa bấm Đăng thì Tèo tự đăng cho bằng được — 30/11/2026
+
+- Lỗi 29/11 trên máy F2 (tài khoản F2):
+  - 19:00 Sài Thật Nói Thật (Video 911): bài đã chuẩn bị xong. Ngay trước khi bấm Đăng, Tèo mở Facebook để kiểm tra lại đúng Page; Facebook không tải xong trong 45 giây nên Tèo dừng. Bài chưa gửi, hộp bài viết vẫn để mở.
+  - 19:05 Vợ Chồng A Lý (Video 53), cùng tài khoản: Tèo thấy hộp bài viết kia còn mở nên không chuyển Page, dừng luôn ("Tài khoản đang có hộp soạn bài chưa đóng").
+  - Cả hai bài đều không lên Facebook.
+- **Nay:**
+  1. Bước kiểm tra trước khi bấm Đăng gặp Facebook tải chậm thì Tèo **mở lại, tối đa 3 lần** (mỗi lần 45 giây), rồi đăng tiếp.
+  2. Hộp bài viết của **chính Tèo** bị bỏ dở mà **chưa bấm Đăng** thì Tèo **đóng nó** khi tài khoản đăng bài kế tiếp, nên bài của Page khác chạy đúng giờ. Tab anh tự mở, hộp bài đang chờ bấm Đăng, hộp bài đã bấm Đăng: không bao giờ bị đóng.
+  3. Bài **dừng vì lỗi trước khi bấm Đăng** thì **15 phút sau Tèo tự đăng lại**, tối đa **3 lần**. Cột kết quả ghi "Lượt trước dừng trước khi bấm Đăng (Facebook chưa nhận bài): … Tèo tự đăng lại lúc HH:MM (lần 1/3)". Hết 3 lần vẫn hỏng mới để "Cần kiểm tra".
+- Không đăng trùng: bài **đã bấm Đăng** (kể cả chưa rõ kết quả) vẫn **không bao giờ** được đăng lại. Bài anh tự tạm dừng, bài "Hẹn giờ đăng trên Facebook" và lúc Tèo đang khởi động lại: không tự đăng lại. Lượt cũ vẫn giữ trong lịch sử.
+- Đã kiểm thử ngoại tuyến (Chrome thật trên trang giả lập + kho dữ liệu tạm); chưa gặp lại trên Facebook thật. Máy F2 và máy khác nhận được khi phát hành bản mới.
+
+## Trang Page tải chậm: Tèo mở lại 1 lần thay vì dừng bài — 26/11/2026
+
+- Lỗi 25/11 19:00 (máy thứ ba, Page Love Sashimi, Video 3): Tèo mở trang Page, Facebook chưa tải xong sau 45 giây, Tèo dừng bài ngay ("Chrome chờ 45 giây mà nút/ô trên Facebook chưa sẵn sàng"). Bài chưa lên Facebook.
+- **Nay** trang Page chưa tải xong sau 45 giây thì Tèo về trang trắng rồi **mở lại trang 1 lần** (màn hình hiện "Trang Page tải chậm; Tèo mở lại trang một lần…"). Lần 2 vẫn chậm mới dừng, ghi "Trang Page chưa tải xong sau 2 lần mở (mỗi lần 45 giây); chưa nhập hoặc đăng bài…". Bài chậm hơn tối đa khoảng 1,5 phút.
+- Chỉ ở bước mở trang, trước khi chọn Page và nhập bài: không thể đăng trùng. Lỗi mất mạng hẳn (không tìm thấy địa chỉ…) vẫn dừng ngay như cũ.
+- Câu báo lỗi khi một trang Facebook không tải xong nay ghi "Trang Facebook chưa tải xong sau N giây" thay cho "nút/ô… chưa sẵn sàng".
+- Đã kiểm thử ngoại tuyến (Chrome thật trên trang giả lập); chưa gặp lại trên Facebook thật. Máy khác nhận được khi phát hành bản mới.
+
+## Menu tài khoản Facebook không mở sau khi bấm: Tèo bấm lại; chờ menu 60 giây — 26/11/2026
+
+- Lỗi 25/11 19:00 (máy kia, Page Sài Thật Nói Thật, Video 794): Chrome vừa mở, cú bấm vào nút tài khoản bị Facebook bỏ qua, menu không hiện. Trước đây Tèo đứng chờ 30 giây rồi dừng bài "Chưa đọc được danh tính đang chọn…". Bài chưa lên Facebook. Đã gặp 5 lần trên 2 máy.
+- **Nay**, cả khi menu **không mở** và khi menu **kẹt khung xám**: Tèo chờ **60 giây** (trước là 10 giây với menu kẹt), rồi bấm Esc và mở lại menu (2 lần), rồi tải lại trang 1 lần. Chỉ khi vẫn hỏng mới dừng bài và lưu ảnh Chrome vào `page-publishing\diagnostics` (`menu-khong-mo-…`, `menu-ket-…`). Menu mở nhưng không đọc được Page đang chọn: cũng lưu ảnh `chua-doc-duoc-…`.
+- Trường hợp xấu nhất mất khoảng 4–5 phút mới dừng; các bài khác cùng tài khoản chờ trong lúc đó. Bình thường menu mở trong 1–3 giây, không chậm hơn trước.
+- Chỉ ở bước chọn Page, trước khi nhập bài: không thể đăng trùng. Tab đang có hộp soạn bài thì không tải lại.
+- Đã kiểm thử ngoại tuyến (Chrome thật trên trang giả lập); chưa gặp lại trên Facebook thật.
+
+## Ô thông báo của Facebook che menu tài khoản: Tèo tự gỡ thay vì dừng bài — 26/11/2026
+
+- Lỗi 25/11 11:00 (Page du lịch toàn cầu): một ô bật lên của Facebook che nút "Xem tất cả trang cá nhân", Tèo không chọn được Page nên bài vào "Cần kiểm tra". Bài chưa hề lên Facebook.
+- Giờ gặp trường hợp này Tèo **chụp ảnh Chrome** (thư mục `page-publishing\diagnostics`, tên `bi-che-…`), **bấm Esc và mở lại menu** (2 lần), rồi **tải lại trang 1 lần**. Chỉ khi vẫn bị che mới dừng, ghi rõ lý do. Áp dụng cả khi lấy số liệu Page.
+- Chỉ ở bước chọn Page, trước khi nhập bài: không thể đăng trùng. Tab đang có hộp soạn bài thì không tải lại.
+- Đã kiểm thử ngoại tuyến (Chrome thật trên trang giả lập); chưa gặp lại trên Facebook thật.
+
 ## Page thiếu ID bằng số: kiểm tra trước khi gọi AI — 18/11/2026
 
 - Load Page có thể dò ID từ link số của nút trong cùng thẻ Page, chỉ nhận khi Facebook chuyển về đúng link chữ. Không xác minh được thì không đoán ID.
