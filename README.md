@@ -1,5 +1,12 @@
 # Tèo Dub Studio
 
+## Trang tạo bài mới của Facebook bằng tiếng Việt — 10/12/2026
+
+- Lỗi: máy dùng Facebook **tiếng Việt** (máy F2: Sài Thật Nói Thật, Vợ Chồng A Lý…) cũng đã chuyển sang trang tạo bài mới. Tèo chỉ đọc được dòng báo bằng tiếng Anh, nên mỗi bài chờ đủ 15 phút rồi dừng với dòng "Video chưa sẵn sàng sau 15 phút: chưa thấy dòng "Your reel is safe to publish!"…" (chưa bấm Đăng, không đăng trùng).
+- **Nay Tèo đọc được cả hai dòng tiếng Việt:** "Đang kiểm tra nội dung có bản quyền" (chờ tiếp) và **"Thước phim của bạn an toàn để đăng!"** (video sẵn sàng; sau đó Tèo ghi lời rồi bấm **Đăng một lần**, như với tiếng Anh).
+- Các bước còn lại không đổi: kiểm tra đúng tên Page, so độ dài video, chờ tối đa 15 phút, khác gì thì dừng không đăng.
+- Nếu Facebook tiếng Việt hiện một câu khác (chưa thấy bao giờ), Tèo vẫn dừng an toàn sau 15 phút như cũ; chụp màn hình gửi lại để thêm.
+
 ## Đăng video trên trang tạo bài mới của Facebook — 09/12/2026
 
 - Lỗi: từ chiều 09/12, với tài khoản cá nhân (Page du lịch toàn cầu), nút "What's on your mind?" mở **một trang riêng** (facebook.com/post/create) thay cho hộp tạo bài cũ. Tèo dừng bài với dòng "Facebook đã chuyển tab sang một trang không phải Page (/post/create)" (chưa bấm Đăng).

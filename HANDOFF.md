@@ -1,5 +1,26 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 10/12/2026 — Full-page composer on a Vietnamese Facebook (F2 PC) (Claude Code)
+
+Owner 10/12 ("cách B", screenshots, "duyệt cài"; installed 09:48 with Tèo closed on this PC). Evidence: `work/20261210-f2-post-errors/`
+(F2 log read: findings.md), `work/20261210-f2-vietnamese-composer/` (before/, stage/, run_checks.py, verification.json).
+
+1. F2 logs (zips 09:05): F2's Facebook is Vietnamese and account F2 now always opens `/post/create`. `pageSafe`/`pageChecking` knew
+   only English, so every Tèo post there ended in the `else` wait ("chưa thấy dòng Your reel is safe…") after 15 min, no click
+   (Sài Thật Video 326 19:15/19:45 09/12, A Lý Video 84 06:50/07:20 10/12). Facebook also dropped 4 (maybe 7) Sài Thật posts it had
+   scheduled (03–09/12) and A Lý Video 84 — reported only; cause on Facebook's side unknown; owner to check its notices.
+2. Owner screenshots (F2, 09:17–09:20, ~3 min check): bottom line "Đang kiểm tra nội dung có bản quyền", then
+   "Thước phim của bạn an toàn để đăng!"; heading "Tạo thước phim", "File phương tiện đã tải lên", length "2:20"/"0:17", "Đăng".
+3. COMPOSER_SCRIPT: `pageChecking` + "dang kiem tra noi dung co ban quyen", `pageSafe` + "thuoc phim cua ban an toan de dang!?"
+   (norm() drops accents). Wait text names the Vietnamese line too. Nothing else changed (clicks, one-click rule, identity, length).
+   The Vietnamese form of "You're good to go! No copyright issues…" was never seen: not added (it would still stop after 15 min).
+4. Tests: 3 new in `test_page_full_composer` (posts once after the Vietnamese line; still checking = "Facebook đang kiểm tra bản
+   quyền", no caption, no Post; the line typed in the caption never counts). Old code + new tests: those 3 fail with the F2 message.
+   Stage: 27 publisher-related modules 408 OK (+ test_post_look alone 67 OK, needs PYTHONPATH=tests); live after install:
+   test_page_full_composer + test_facebook_upload_readiness 34 OK. Offline only; the first F2 post after the update is the proof.
+5. Not done (owner later): the stopped composer tab blocks looks/numbers on account F2 until the next prepare closes it;
+   "Không xác định duy nhất hộp Tạo bài viết (0 mục)" twice on F2 (first read ~25 s after opening); A Lý numbers unread since 05/12.
+
 ## 09/12/2026 — Posting on Facebook's full-page composer /post/create (Claude Code)
 
 Owner 09/12 (screenshot "GIAO DIỆN FACEBOOK THAY ĐỔI…", "DUYỆT" for a look, "duyệt" for the fix + one look at the Schedule panel,
