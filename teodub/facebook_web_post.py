@@ -235,9 +235,12 @@ COMPOSER_SCRIPT = r"""dialog => {
     .map(e => ({length:[...e.querySelectorAll('*')].filter(n => visible(n) && !n.children.length).map(text)
       .find(s => /^\d{1,2}(:\d{2}){1,2}$/.test(s)) || ''}));
   const pageLoading = fullPage && statusNodes.some(e => /^(loading|dang tai)(\.|…)*$|^(uploading|dang tai len) \d+\s*%$/.test(say(e)));
-  const pageChecking = fullPage && statusNodes.some(e => /^checking for copyrighted content(\.|…)*$/.test(say(e)));
+  // 10/12/2026: the same two lines on a Vietnamese Facebook (F2 PC, seen live): "Đang kiểm tra nội dung có bản quyền",
+  // then "Thước phim của bạn an toàn để đăng!" (norm() drops the accents).
+  const pageChecking = fullPage && statusNodes.some(e =>
+    /^(checking for copyrighted content|dang kiem tra noi dung co ban quyen)(\.|…)*$/.test(say(e)));
   const pageSafe = fullPage && statusNodes.some(e =>
-    /^(your reel is safe to publish!?|you're good to go!? no copyright issues were detected\.?)( see details)?$/.test(say(e)));
+    /^(your reel is safe to publish!?|you're good to go!? no copyright issues were detected\.?|thuoc phim cua ban an toan de dang!?)( see details)?$/.test(say(e)));
   const pageReady = fullPage && pageSafe && !pageLoading && !pageChecking && media.length === 1 && !!media[0].length
     && remove.length === 1 && enabledStep && !ariaBusy && !pendingProgress && !upload_error;
   const upload_complete = fullPage ? pageReady : marker || percentageComplete;
@@ -1834,7 +1837,8 @@ class BrowserPagePublisher:
         elif data['page_stage'] == 'checking':
             wait = 'Facebook đang kiểm tra bản quyền video.'
         else:
-            wait = 'chưa thấy dòng "Your reel is safe to publish!" hoặc "You\'re good to go!" và nút Post sẵn sàng.'
+            wait = ('chưa thấy dòng "Thước phim của bạn an toàn để đăng!" ("Your reel is safe to publish!" / "You\'re good to go!") '
+                    'và nút Đăng sẵn sàng.')
         return dialog, data, wait
 
     def _page_composer_steps(self, tab, target, dialog, post, files, local, *, cancel=None, finished=None, progress=None):

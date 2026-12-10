@@ -7,6 +7,8 @@ the text box becomes "Describe your reel...", "Uploaded media" holds one item wi
 for a moment two players show the file, then no player is left in the dialog; the preview heading names the Page; "Uploading N%",
 "Checking for copyrighted content", then "You're good to go! No copyright issues were detected." (or "Your reel is safe to
 publish!"); Save as draft / Schedule / Post on that one screen, Post enabled at once.
+10/12/2026 (owner, F2 PC, Vietnamese Facebook, screenshots): the same page says "Đang kiểm tra nội dung có bản quyền", then
+"Thước phim của bạn an toàn để đăng!"; before this, every post there waited 15 minutes and stopped.
 Real Playwright DOM in an isolated offline browser, never a user profile or Facebook."""
 from pathlib import Path
 import tempfile
@@ -26,7 +28,10 @@ PROFILE = '''
       <h2>Chọn trang cá nhân</h2><button aria-label="Page Demo, đang chọn">Page Demo</button></div>'''
 LOCAL = dict(duration=30.2, width=720, height=1280)  # The file as this PC reads it (`_local_video`, patched).
 READY = {'good': '<span>You’re good to go! No copyright issues were detected.</span> <button>See details</button>',
-         'reel': '<span>Your reel is safe to publish!</span>', None: '<span>Checking for copyrighted content</span>'}
+         'reel': '<span>Your reel is safe to publish!</span>', None: '<span>Checking for copyrighted content</span>',
+         'vi': '<span>Thước phim của bạn an toàn để đăng!</span>', 'vi-checking': '<span>Đang kiểm tra nội dung có bản quyền</span>'}
+CHECKING = {'en': '<span>Checking for copyrighted content</span>', 'vi': '<span>Đang kiểm tra nội dung có bản quyền</span>'}
+SAFE_VI = 'Thước phim của bạn an toàn để đăng!'
 
 
 def page_html(*, profile=True):
@@ -60,17 +65,19 @@ SCRIPT = '''
       for (const v of document.querySelectorAll('[role=dialog] video')) v.remove();
       document.body.append(player(200));  // The player leaves the dialog.
       preview.innerHTML = '<button aria-label="Pause"></button><h2><span>AUTHOR</span></h2>';
-      notice.innerHTML = '<span>Checking for copyrighted content</span>';
+      notice.innerHTML = 'CHECKING';
       setTimeout(() => { notice.innerHTML = 'READY'; }, 300);
     }, 600);
   });'''
 
 
-def composer_html(*, author='Page Demo', ready='good', length='0:30', duration=30.2, width=720, height=1280):
-    """The observed full-page composer, fully offline. `ready`: the line Facebook ends with (None: still checking).
+def composer_html(*, author='Page Demo', ready='good', checking='en', length='0:30', duration=30.2, width=720, height=1280):
+    """The observed full-page composer, fully offline. `ready`: the line Facebook ends with (None / 'vi-checking': still
+    checking); `checking`: the language of the line shown while it checks.
     `length`: the length Facebook prints on the chosen video; `duration`/`width`/`height`: what its players read."""
     script = (SCRIPT.replace('DURATION', str(duration)).replace('WIDTH', str(width)).replace('HEIGHT', str(height))
-              .replace('LENGTH', length).replace('AUTHOR', author).replace('READY', READY[ready].replace("'", "\\'")))
+              .replace('LENGTH', length).replace('AUTHOR', author).replace('CHECKING', CHECKING[checking].replace("'", "\\'"))
+              .replace('READY', READY[ready].replace("'", "\\'")))
     return f'''<!doctype html><meta charset="utf-8">
     <div role="banner"><button aria-label="Close" onclick="history.back()">X</button>{PROFILE}</div>
     <section role="dialog" aria-label="Create post"><div role="main">
@@ -184,6 +191,48 @@ class FullPageComposerTests(unittest.TestCase):
         self.assertEqual(self.prepare(post)['browser_review']['composer']['layout'], 'page_composer')
         self.publish(post)
         self.assertEqual(self.composer_tab().evaluate('window.posts'), 1)
+
+    def test_a_vietnamese_facebook_posts_once_after_its_safe_line(self):
+        self.composer = composer_html(ready='vi', checking='vi')
+        post = self.draft()
+        with patch('teodub.facebook_web_post.UPLOAD_WAIT_SECONDS', 20):  # The old reader waited here until it stopped.
+            prepared = self.prepare(post)
+        tab = self.composer_tab()
+        self.assertEqual(prepared['state'], 'review')
+        self.assertEqual(prepared['browser_review']['composer']['layout'], 'page_composer')
+        self.assertEqual(tab.locator('[role=textbox]').inner_text(), post['body'])
+        self.assertIsNone(tab.evaluate('window.posts'))
+        self.publish(post)
+        self.assertEqual(tab.evaluate('window.posts'), 1)
+        with self.assertRaises(ValueError):
+            self.publish(post)
+        self.assertEqual((tab.evaluate('window.posts'), tab.evaluate('window.uploads')), (1, 1))
+
+    def test_post_is_not_pressed_while_a_vietnamese_facebook_still_checks(self):
+        self.composer = composer_html(ready='vi-checking', checking='vi')
+        post = self.draft()
+        with patch('teodub.facebook_web_post.UPLOAD_WAIT_SECONDS', 3), \
+                self.assertRaisesRegex(ValueError, 'Facebook đang kiểm tra bản quyền'):  # Read as checking, not as unknown.
+            self.prepare(post)
+        tab = self.composer_tab()
+        self.assertIsNone(tab.evaluate('window.posts'))
+        self.assertEqual(tab.evaluate('window.uploads'), 1)
+        self.assertEqual(tab.locator('[role=textbox]').inner_text(), '')
+        self.assertEqual(self.saved(post)['state'], 'unknown')
+
+    def test_the_vietnamese_safe_line_counts_only_from_facebook_not_from_the_caption(self):
+        self.composer = composer_html(ready='vi-checking', checking='vi')
+        tab = self.context.new_page()
+        tab.goto('https://www.facebook.com/post/create')
+        tab.locator('input[type=file]').set_input_files(dict(name='a.mp4', mimeType='video/mp4', buffer=b'x'))
+        tab.wait_for_function("document.body.innerText.includes('Đang kiểm tra')")
+        tab.evaluate('text => { document.querySelector("[role=textbox]").innerText = text; }', SAFE_VI)
+        dialog = tab.get_by_role('dialog', name='Create post')
+        data = dialog.evaluate(COMPOSER_SCRIPT)
+        self.assertEqual((data['page_stage'], data['upload_complete'], data['busy']), ('checking', False, True))
+        tab.evaluate('text => { notice.innerHTML = "<span>"+text+"</span>"; }', SAFE_VI)
+        data = dialog.evaluate(COMPOSER_SCRIPT)
+        self.assertEqual((data['page_stage'], data['upload_complete'], data['busy']), ('safe', True, False))
 
     def test_post_is_not_pressed_before_facebook_says_the_video_is_ready(self):
         self.composer = composer_html(ready=None)
