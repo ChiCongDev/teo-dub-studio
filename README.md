@@ -1,5 +1,17 @@
 # Tèo Dub Studio
 
+## Bỏ nguồn thì ẩn lịch chưa đăng của nguồn đó — 11/12/2026
+
+- Trước đây: ở Thiết lập AI của Page, bấm **Bỏ nguồn** rồi Lưu chỉ làm AI không lấy video của chiến dịch đó nữa; các lịch đã tạo vẫn chờ giờ và vẫn đăng (ví dụ du lịch toàn cầu còn 64 lịch video-trái-cây từ 11/12 đến 02/01).
+- **Nay:** khi bấm **Lưu thiết lập & hẹn giờ**, nếu nguồn vừa bỏ còn lịch chưa đăng trên Page đó, Tèo hỏi trước với 3 nút:
+  - **Có, ẩn lịch**: các lịch **chưa gửi lần nào** của nguồn đó trên Page này biến khỏi Lịch đăng, giống hệt nút **Xóa video** (giữ tệp, caption, lịch sử; xem lại bằng "Hiện video đã xóa"); chúng không bao giờ tự đăng.
+  - **Không, chỉ bỏ nguồn**: như trước, lịch giữ nguyên.
+  - **Hủy**: không lưu gì.
+- Ô **"Kéo các bài chưa đăng còn lại lên lấp giờ trống"** (tick sẵn): các bài đang chờ giờ của nguồn còn lại được dời lên theo giờ đăng mỗi ngày của Page, giữ thứ tự và caption, rồi bật lại (như nút "Xếp lại theo giờ của Page…"). Lịch thay đổi giữa lúc hỏi và lúc làm thì không dời bài nào. Page đang bật "Hẹn giờ đăng trên Facebook" thì không có ô này.
+- **Không bao giờ đụng tới:** bài đã đăng, đã bấm Đăng hoặc chưa rõ kết quả, đang đăng, đã hẹn trên Facebook (hộp hỏi ghi số bài để bạn tự hủy trên Facebook nếu muốn), bài chữ, chiến dịch khác, Page khác.
+- **Thêm lại nguồn:** các video đã ẩn về lại "Chưa xếp lịch"; ở chế độ tự động, AI xếp lịch và viết caption mới sau khoảng 5–10 phút. **Video đã đăng trên Page không bao giờ được xếp lại.**
+- Nguồn đã bỏ từ trước (như video-trái-cây): Thêm nguồn → Lưu → Bỏ nguồn → Lưu → "Có, ẩn lịch".
+
 ## Trang tạo bài mới của Facebook bằng tiếng Việt — 10/12/2026
 
 - Lỗi: máy dùng Facebook **tiếng Việt** (máy F2: Sài Thật Nói Thật, Vợ Chồng A Lý…) cũng đã chuyển sang trang tạo bài mới. Tèo chỉ đọc được dòng báo bằng tiếng Anh, nên mỗi bài chờ đủ 15 phút rồi dừng với dòng "Video chưa sẵn sàng sau 15 phút: chưa thấy dòng "Your reel is safe to publish!"…" (chưa bấm Đăng, không đăng trùng).

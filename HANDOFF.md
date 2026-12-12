@@ -1,5 +1,34 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 11/12/2026 — "Bỏ nguồn" hides that source's never-sent schedules (Claude Code)
+
+Owner 11/12 ("duyệt cách 1" after the full Vietnamese description, "duyệt cài"; installed 10:51 with Tèo closed on this PC).
+Evidence: `work/20261211-source-removal-schedules/` (findings.md, before/, stage/, run_checks.py, dry_run.py + dry-run-report.json,
+dialog-preview.png, deploy.py, before/after-data.json, verification.json).
+
+1. Before: `page_ai_ui.remove_sources` + `save` only changed `config['campaigns']`; du lịch toàn cầu still had 64 armed never-sent
+   video-trái-cây rows on every slot 11/12–02/01 while its other sources started 01/01.
+2. New `teodub/page_ai_source_removal.py` (no Tk): `removed_campaigns` (saved list minus the new one: diff only, never a campaign
+   that was not a source), `plan` (never-sent rows = state scheduled/armed/paused/needs_attention, no attempted_at/request_id/phase/
+   finished_at, own source_key, not in `fb_runs`, AND `page_schedule_removal._untouched` on the removal preview; counts kept and
+   Facebook-held), `pull_plan` ("Xếp lại theo giờ của Page" rules: `free_slots(cap=False)` from the first freed future time, order
+   kept, `movable` = armed never-sent, a leftover phase 'validate' allowed as the bulk re-plan does; a post never goes later; none
+   while "Hẹn giờ đăng trên Facebook" is on or the Page has no daily times), `apply` (fresh plan → `controller.remove_many` = the
+   "Xóa video" path, video released `removed:<id>`; then `_pull`: same moves as shown or nothing (`CHANGED`), pause → `build_plan` →
+   `apply_plan`; any post not moved armed again at its old time), `describe` / `pull_text` / `summary`.
+3. `page_ai_ui.save`: `ask_source_removal` before `store.save` (None = nothing to ask or "Không, chỉ bỏ nguồn"; False = "Hủy", nothing
+   saved; refused while Tèo closes/restarts, checked again after the answer; Lưu disabled while the question is open), then
+   `apply_source_removal` after a successful save (status line + journal "Bỏ nguồn · ẩn lịch chưa đăng" + `load_sources`).
+   Dialog `build_source_removal_dialog`: text, tick "Kéo các bài chưa đăng còn lại…" (on by default), Có / Không / Hủy.
+4. No new table, column, state or key. Removal history = `schedule_removals` like "Xóa video". Re-adding the source needs no code:
+   `auto_ready`/`context` see the released keys; sent keys stay reserved.
+5. Tests: `tests/test_page_ai_source_removal.py` 25 (stage, and live after install). Old page_ai_ui + new tests: the 9 panel tests
+   error. Stage related suite (49 modules: page_ai*, page_schedule*, replan, facebook_schedule*, campaign_posting*, content/plan
+   review, post_look, page_status, campaign_exclude*, channel_autopilot*): 1006 OK. Dry run on a copy of this PC's data
+   (du lịch toàn cầu, video-trái-cây): 64 hidden, 62 moved to 11/12–31/12 (3/day), 17 sent untouched, only those 126 of 716 rows
+   changed, posts/events identical, the 64 keys back in `auto_ready`, no sent key. Install: 38 data fingerprints identical before/after.
+   Offline-tested only; the owner's first real "Bỏ nguồn" is the proof.
+
 ## 10/12/2026 — Full-page composer on a Vietnamese Facebook (F2 PC) (Claude Code)
 
 Owner 10/12 ("cách B", screenshots, "duyệt cài"; installed 09:48 with Tèo closed on this PC). Evidence: `work/20261210-f2-post-errors/`

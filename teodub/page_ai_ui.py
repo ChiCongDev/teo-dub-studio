@@ -3,11 +3,13 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import re
+import sqlite3
 import time
 import tkinter as tk
 from tkinter import ttk
 
 from teodub.ai_models import TRANSLATION_MODELS, REASONING_LEVELS
+from teodub import page_ai_source_removal as source_removal
 from teodub.campaign import read_json
 from teodub.page_ai import PageAIStore, LABELS, MAX_STYLE_SAMPLES
 from teodub.page_schedule import LOCAL_TIME, PageScheduleStore, parse_time, display_time
@@ -593,12 +595,19 @@ class PageAIPanel(ttk.Frame):
                 config.update(auto_campaign=True,auto_publish=True,texts_per_week=0)
             elif self.loaded_auto:
                 config.update(auto_publish=False)
+            removal=self.ask_source_removal(config['campaigns'])
+            if removal is False:
+                self.save_notice='Chưa lưu: bạn đã bấm Hủy; nguồn video và lịch đăng giữ nguyên.'
+                self.refresh()
+                return
             self.store.save(self.account,self.page,config,self.next_run(),self.enabled.get())
             if custom is not None:
                 self.slot_times.set(', '.join(custom))
             elif slots is not None:
                 self.slot_start.set(slots[0])
             self.save_notice='Đã lưu thiết lập lúc '+datetime.now(LOCAL_TIME).strftime('%H:%M:%S')+'.'
+            if removal:
+                self.save_notice+=' '+self.apply_source_removal(removal)
             self.refresh()
         except (ValueError, StopIteration, tk.TclError) as exc:
             self.save_notice='Chưa lưu: '+(str(exc) or 'Chọn lại model và cấu hình.')
@@ -606,6 +615,97 @@ class PageAIPanel(ttk.Frame):
                 self.refresh()
             except (ValueError,OSError):
                 self.status.set(self.save_notice)
+
+    def ask_source_removal(self, chosen):
+        """11/12/2026 (owner): before saving, ask about the never-sent schedules on this Page of the campaigns this edit removes
+        (page_ai_source_removal). None: nothing to ask, or "Không, chỉ bỏ nguồn" (the old behaviour); False: "Hủy", nothing is
+        saved; otherwise what apply_source_removal does once the settings are saved."""
+        saved=self.store.policy(self.account,self.page)
+        gone=source_removal.removed_campaigns(saved['config']['campaigns'] if saved else [],chosen)
+        scheduler=getattr(getattr(self.manager,'owner',None),'get_page_scheduler',None)
+        if not gone or not callable(scheduler):
+            return None
+        controller=scheduler()
+        names={key:row['name'] for key,row in self.source_rows.items()}
+        found=source_removal.plan(controller,self.account,self.page,gone,names)
+        if not any(group['hide'] for group in found['campaigns']):
+            return None
+        studio=getattr(controller.owner,'studio',None)
+
+        def refuse_while_closing():
+            if controller.closed or any(getattr(studio,flag,False) is True for flag in ('closing','closed','restart_draining')):
+                raise ValueError('Tèo đang đóng hoặc khởi động lại; chờ xong rồi bấm Lưu lại.')
+        refuse_while_closing()
+        self.save_button.configure(state='disabled')  # One question at a time.
+        try:
+            choice,pull=self.source_removal_dialog(found)
+        finally:
+            if self.save_button.winfo_exists():
+                self.save_button.configure(state='normal')
+        if choice is None:
+            return False
+        refuse_while_closing()  # Tèo began closing while the question was open: nothing is saved.
+        if choice!='hide':
+            return None
+        return dict(controller=controller,campaigns=gone,pull=found['pull'] if pull else None)
+
+    def source_removal_dialog(self, found):
+        """('hide' | 'keep' | None, kéo lên ticked): the owner's answer to the question; waits for it."""
+        window,answer=self.build_source_removal_dialog(found)
+        self.wait_window(window)
+        return answer['choice'],answer['pull']
+
+    def build_source_removal_dialog(self, found):
+        window=tk.Toplevel(self)
+        window.title('Bỏ nguồn video')
+        window.transient(self.winfo_toplevel())
+        window.resizable(False,False)
+        answer=dict(choice=None,pull=False)
+        shell=ttk.Frame(window,padding=14)
+        shell.pack(fill='both',expand=True)
+        page=self.store.plans._page(self.account,self.page)['name']
+        ttk.Label(shell,text=source_removal.describe(found,page),wraplength=640,justify='left').pack(anchor='w')
+        detail=source_removal.pull_text(found['pull'])
+        pull=tk.BooleanVar(window,value=bool(detail))  # Ticked by default (owner 11/12/2026).
+        if detail:
+            ttk.Checkbutton(shell,text=source_removal.PULL_LABEL,variable=pull).pack(anchor='w',pady=(12,0))
+            ttk.Label(shell,text=detail,wraplength=620,justify='left').pack(anchor='w',padx=(24,0))
+        buttons=ttk.Frame(shell)
+        buttons.pack(fill='x',pady=(14,0))
+
+        def close(choice):
+            answer.update(choice=choice,pull=bool(detail) and bool(pull.get()))
+            window.destroy()
+        ttk.Button(buttons,text='Có, ẩn lịch',command=lambda: close('hide')).pack(side='left')
+        ttk.Button(buttons,text='Không, chỉ bỏ nguồn',command=lambda: close('keep')).pack(side='left',padx=6)
+        ttk.Button(buttons,text='Hủy',command=lambda: close(None)).pack(side='right')
+        window.protocol('WM_DELETE_WINDOW',lambda: close(None))
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass  # Another window holds the grab; the question still waits for an answer.
+        return window,answer
+
+    def apply_source_removal(self, removal):
+        """After the save: the schedules leave the list and, when ticked, the other posts move up. Returns the status words."""
+        try:
+            result=source_removal.apply(removal['controller'],self.account,self.page,removal['campaigns'],pull=removal['pull'])
+            text=source_removal.summary(result)
+            detail=dict(campaigns=removal['campaigns'],removed=result['removed'],skipped=result['skipped'],
+                        moved=(result['pull'] or {}).get('moved',[]),message=text)
+        except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc:
+            text=('Nguồn đã bỏ, nhưng chưa ẩn được lịch của nguồn đó: '+str(exc)+
+                  ' Có thể chọn các lịch đó ở tab Lịch đăng rồi bấm Xóa video.')
+            detail=dict(campaigns=removal['campaigns'],error=str(exc))
+        try:
+            self.store.journal(self.account,self.page,'Bạn','Bỏ nguồn · ẩn lịch chưa đăng',json.dumps(detail,ensure_ascii=False))
+        except (OSError,ValueError,sqlite3.Error):
+            pass  # The history line is a record only; the schedules are already done.
+        try:
+            self.load_sources()  # "Chưa xếp lịch" counts the released videos at once.
+        except (OSError,ValueError):
+            pass
+        return text
 
     def pause(self):
         self.store.pause(self.account,self.page)
