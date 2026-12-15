@@ -360,6 +360,9 @@ class FacebookTab(ttk.Frame):
         self.manage_page_button = ttk.Button(actions, text='Quản lý Page / Bài viết', command=self.manage_page)
         for button in (self.add_page_button, self.edit_page_button, self.remove_page_button, self.open_page_button, self.manage_page_button):
             button.pack(side='left', padx=(0, 6))
+        # Owner 14/12/2026: the numbers of this table sent to the owner's own web page (all PCs in one place).
+        self.stats_web_button = ttk.Button(actions, text='Web số liệu…', command=self.open_stats_web)
+        self.stats_web_button.pack(side='left', padx=(18, 0))
         self.detail_label = ttk.Label(self, textvariable=self.detail, wraplength=1020)
         self.detail_label.grid(row=7, column=0, sticky='ew')
         self.guidance_label = ttk.Label(self, text='Bạn tự đăng nhập và xử lý xác minh trong Chrome; không cần gửi mật khẩu vào chat. '
@@ -900,6 +903,14 @@ class FacebookTab(ttk.Frame):
                     for key, rows in grouped.items()}
         except Exception:
             return {}
+
+    def open_stats_web(self):
+        """"Web số liệu…" (owner 14/12/2026): send this table's numbers to the owner's web page; see stats_share."""
+        try:
+            from teodub.stats_share_ui import open_window
+            open_window(self, self.studio)
+        except Exception as exc:
+            messagebox.showerror('Web số liệu', 'Chưa mở được cửa sổ Web số liệu: '+str(exc)[:300], parent=self)
 
     def refresh_posts_today(self):
         """Update only the 'Đăng hôm nay' cells (a post finished, failed, or a minute went by)."""

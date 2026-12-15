@@ -1,5 +1,15 @@
 # Tèo Dub Studio
 
+## Web số liệu: số liệu Page của mọi máy trên một trang — 14/12/2026
+
+- Trang riêng của bạn: **https://teo-so-lieu.pipideal.workers.dev** (Cloudflare, gói miễn phí). Mở được trên máy tính và điện thoại; đăng nhập bằng tài khoản của trang (tài khoản chủ do bạn tự tạo). Trang hiện các cột của bảng **Quản lý Page** (Người theo dõi, Đăng hôm nay, Lượt xem, Xem ≥3 giây, Xem ≥1 phút, Thời gian xem, Lấy lúc) của mọi máy; lọc theo khoảng ngày, máy, tài khoản; tìm theo tên Page hoặc Page ID. Một Page có trên nhiều máy chỉ hiện một dòng (ghi "trên N máy").
+- **Nối một máy:** trên trang, mục **Máy** → **Thêm máy** → đặt tên (ví dụ "Máy F2") → **Tạo mã kết nối** → **Sao chép mã** (mã chỉ hiện một lần). Trên máy đó: Tèo → tab **Quản lý Page** → nút **Web số liệu…** (hàng nút dưới bảng Page) → dán vào ô **Mã kết nối** → **Lưu mã**. Tèo tự bật gửi và gửi thử ngay một lần; mục Máy trên trang hiện "Đang gửi".
+- **Tèo gửi gì:** chỉ số liệu của bảng Page (tên tài khoản, tên Page, Page ID, các con số, giờ lấy). Không gửi cookie, mật khẩu, caption, video hay tệp; trang không ra lệnh được cho Tèo. Tèo gửi khi số liệu đổi (cách nhau ít nhất 15 phút) và mỗi giờ một lần khi đang mở. Nút **Xem trước nội dung sẽ gửi…** cho xem đúng nội dung đó.
+- **Không đổi gì khác:** đăng bài, hẹn giờ, lấy số liệu, làm video, chiến dịch giữ nguyên. Chưa dán mã thì Tèo không gửi gì.
+- **Mã kết nối là chìa khóa của từng máy:** chỉ gửi riêng cho người dùng máy đó (ai có mã chỉ gửi được số thay cho máy đó, không xem được trang). Lộ mã: trên trang bấm **Cấp mã mới** hoặc **Thu hồi**.
+- Tài khoản cho nhân viên: mục **Tài khoản** → thêm tài khoản vai trò "xem" (chỉ xem số liệu).
+- Các máy nhân viên cần bản 1.0.22 (chưa phát hành).
+
 ## Bỏ nguồn thì ẩn lịch chưa đăng của nguồn đó — 11/12/2026
 
 - Trước đây: ở Thiết lập AI của Page, bấm **Bỏ nguồn** rồi Lưu chỉ làm AI không lấy video của chiến dịch đó nữa; các lịch đã tạo vẫn chờ giờ và vẫn đăng (ví dụ du lịch toàn cầu còn 64 lịch video-trái-cây từ 11/12 đến 02/01).

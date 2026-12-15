@@ -1691,5 +1691,10 @@ def main(args=None):
         for message in messages:
             studio.append(message)
         root.deiconify()
+    try:  # Web số liệu (owner 14/12/2026): a reader thread, idle until the owner turns it on; it never stops Tèo opening.
+        from teodub.stats_share import start_in_background
+        studio.stats_share = start_in_background(studio.data_dir)
+    except Exception:
+        studio.stats_share = None
     root.mainloop()
     return 0

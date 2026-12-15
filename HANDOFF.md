@@ -1,5 +1,46 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 14/12/2026 — "Web số liệu" Tèo side installed on this PC (Claude Code)
+
+Owner 14/12: "duyệt cài" (the owner closed Tèo; installed 16:50:11). Evidence: `work/20261212-page-stats-all-machines/`
+(deploy_teo.py, installed.txt, before/, before-data.json, after-data.json, summary-live.json, tests-live.log, stderr-live.txt).
+
+1. `deploy_teo.py check` → READY: no Tèo python process; live app.py, facebook_ui.py and the modules stats_share reads
+   (page_insights, facebook_accounts, page_schedule) equal before/sha256.json; the whole stage tree differed from live in exactly
+   app.py + facebook_ui.py plus the 4 new files. `apply` copied teodub/app.py (5 lines: `start_in_background` in try/except),
+   teodub/facebook_ui.py ("Web số liệu…" button after "Quản lý Page / Bài viết" + `open_stats_web`), teodub/stats_share.py,
+   teodub/stats_share_ui.py, tests/test_stats_share.py, tests/test_stats_share_ui.py.
+2. `run_checks.py live` on the project: 523 tests in 22 modules (the 2 new + related), 377.4 s, all OK (same count as the staged
+   mirror run); stderr has the same 19 Tk "after" script lines as the staged run. teodub/__pycache__ (present since 10/2026) got
+   a fresh app.cpython-313.pyc from the run.
+3. audit_data.py before/after: 39 entries, none changed. README has the Vietnamese section "Web số liệu".
+4. 15/12: first real send LIVE-VERIFIED. The owner added this PC as "F1" and pasted its code. status.json: ok, 200,
+   last_ok 15/12 09:32:14, 16 rows (= 15 Page IDs; "Sinh Tồn Trên Đảo hoang" under two accounts). A snapshot rebuilt
+   read-only has the same digest as that send. The owner's screenshot shows "1 máy đang gửi" with the 15 Pages; it was
+   taken at 09:31:11, a minute before the send that carried the numbers read 09:20–09:22 (findings.md "First real send
+   15/12"). Staff PCs get it only with release 1.0.22, on the owner's word.
+
+## 14/12/2026 — "Web số liệu" page deployed on Cloudflare (web only; Tèo unchanged) (Claude Code)
+
+Owner 14/12: "duyệt lên web", then "cách A". Evidence: `work/20261212-page-stats-all-machines/` (findings.md sections
+"Deploy pre-flight" and "Deployed 14/12", `deploy/` helpers, `deploy/deploy-14-12.json`, `deploy/live-check-open.txt`,
+`deploy/live-check-closed.txt`).
+
+1. Pre-flight: pipideal.com's name servers are Namecheap BasicDNS again (since ~10/11; teo.pipideal.com is NXDOMAIN), so the
+   planned custom domain so-lieu.pipideal.com could not be attached; the owner chose the free workers.dev address. pipideal.com
+   is not a zone in the Cloudflare account the owner logged in with.
+2. Live at https://teo-so-lieu.pipideal.workers.dev (Cloudflare free plan): workers.dev name "pipideal" (none before), D1
+   teo-so-lieu in APAC (migration 0001, CREATE only), Worker teo-so-lieu (workers_dev on, previews off, cron 17 20 * * *).
+   PEPPER and SETUP_CODE set from this PC through stdin (never printed); the owner made the owner account at /khoi-tao and
+   signed in; SETUP_CODE deleted (only PEPPER left); `wrangler logout` (whoami: not authenticated).
+3. Live-verified without signing in or writing: 18/18 checks with setup open, 19/19 closed (security headers, files, 401 for
+   every API without a session, 403 foreign POST, 401 keyless machine send, 405, 404, closed setup POST 404). HTTPS for the new
+   workers.dev name failed with TLS alert 40 for ~3 minutes after the deploy, then worked. Not yet live: a machine sending
+   (needs "DUYỆT CÀI" of the staged Tèo files), the first clean-up cron (03:17 on 15/12).
+4. Nothing in `teodub/`, the user data or pipideal.com changed. Updating the page later needs the owner's `wrangler login`
+   (use `login --device`, one Cloudflare tab only: two tabs gave "no CSRF value in the session cookie"), `wrangler deploy` from
+   `work/20261212-page-stats-all-machines/web`, then `wrangler logout`.
+
 ## 11/12/2026 — "Bỏ nguồn" hides that source's never-sent schedules (Claude Code)
 
 Owner 11/12 ("duyệt cách 1" after the full Vietnamese description, "duyệt cài"; installed 10:51 with Tèo closed on this PC).
