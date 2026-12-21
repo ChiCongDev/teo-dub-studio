@@ -237,10 +237,12 @@ COMPOSER_SCRIPT = r"""dialog => {
   const pageLoading = fullPage && statusNodes.some(e => /^(loading|dang tai)(\.|…)*$|^(uploading|dang tai len) \d+\s*%$/.test(say(e)));
   // 10/12/2026: the same two lines on a Vietnamese Facebook (F2 PC, seen live): "Đang kiểm tra nội dung có bản quyền",
   // then "Thước phim của bạn an toàn để đăng!" (norm() drops the accents).
+  // 21/12/2026: the same ready state can read "Bạn có thể bắt đầu rồi! Chúng tôi không phát hiện vấn đề nào về bản quyền." in the
+  // footer, with "Xem chi tiết" (F17 Sinh Tồn Trên Đảo hoang, F2 PC screenshot, Post enabled; the Vietnamese twin of "You're good to go!").
   const pageChecking = fullPage && statusNodes.some(e =>
     /^(checking for copyrighted content|dang kiem tra noi dung co ban quyen)(\.|…)*$/.test(say(e)));
   const pageSafe = fullPage && statusNodes.some(e =>
-    /^(your reel is safe to publish!?|you're good to go!? no copyright issues were detected\.?|thuoc phim cua ban an toan de dang!?)( see details)?$/.test(say(e)));
+    /^(your reel is safe to publish!?|you're good to go!? no copyright issues were detected\.?|thuoc phim cua ban an toan de dang!?|ban co the bat dau roi!? chung toi khong phat hien van de nao ve ban quyen\.?)( see details| xem chi tiet)?$/.test(say(e)));
   const pageReady = fullPage && pageSafe && !pageLoading && !pageChecking && media.length === 1 && !!media[0].length
     && remove.length === 1 && enabledStep && !ariaBusy && !pendingProgress && !upload_error;
   const upload_complete = fullPage ? pageReady : marker || percentageComplete;
@@ -1837,7 +1839,7 @@ class BrowserPagePublisher:
         elif data['page_stage'] == 'checking':
             wait = 'Facebook đang kiểm tra bản quyền video.'
         else:
-            wait = ('chưa thấy dòng "Thước phim của bạn an toàn để đăng!" ("Your reel is safe to publish!" / "You\'re good to go!") '
+            wait = ('chưa thấy dòng "Thước phim của bạn an toàn để đăng!" hay "Bạn có thể bắt đầu rồi!" ("Your reel is safe to publish!" / "You\'re good to go!") '
                     'và nút Đăng sẵn sàng.')
         return dialog, data, wait
 
