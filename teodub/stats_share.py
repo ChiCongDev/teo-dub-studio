@@ -388,6 +388,7 @@ def build_snapshot(data_dir, *, now=None, version=None, computer=None):
             keys.append((choice, parse_range(choice, today)['key']))
         except ValueError:
             continue  # 'Tháng này' on the 1st: Tèo shows nothing either.
+    page_keys = []
     pages = []
     for row in accounts['pages']:
         try:
@@ -407,14 +408,21 @@ def build_snapshot(data_dir, *, now=None, version=None, computer=None):
                 if saved:
                     ranges[choice] = _range_entry(key, saved)
             entry['k'] = ranges
+            page_keys.append((row['account_id'],row['id']))
             pages.append(entry)
         except (KeyError, TypeError, AttributeError, ValueError):
             continue  # One odd row never stops the others.
     if version is None:
         from teodub.version import current
         version = current()['version']
-    return dict(v=1, teo=str(version), may=(computer if computer is not None else platform.node())[:64], ngay=today.isoformat(),
+    snapshot = dict(v=1, teo=str(version), may=(computer if computer is not None else platform.node())[:64], ngay=today.isoformat(),
                 luc=now.isoformat(timespec='seconds'), trang=pages)
+    try:
+        from teodub.stats_operations import enrich
+        enrich(snapshot,page_keys,data_dir,today,MAX_BODY)
+    except Exception:
+        pass  # A reporting error must not interrupt the existing sender.
+    return snapshot
 
 
 def digest_of(snapshot):
