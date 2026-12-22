@@ -14,6 +14,13 @@ from teodub.common import Cancelled, FileCancel, atomic_json, check_cancel, hash
 from teodub.subtitles import read_vietnamese_srt
 
 
+class NoSpeech(ValueError):
+    """22/12/2026: the video has no speech to dub; raised only for a link that chose to keep such a video's own sound."""
+
+
+NO_SPEECH_MESSAGES = ('Chưa nhận được lời nói trong video', 'Không tìm thấy lời Trung')
+
+
 def _read(path):
     return json.loads(Path(path).read_text(encoding='utf-8'))
 
@@ -259,13 +266,19 @@ class Job:
             from teodub.asr import transcribe
             from teodub.codex_translation import translate_chinese_srt
             chinese = folder/'chinese.srt'
-            transcribe(source['path'], chinese, cancel=self.cancel, progress=self.progress('recognition', 15, 35),
-                       asr_model=self.config.get('asr_model', 'auto'))
-            translate_chinese_srt(chinese, vietnamese, cancel=self.cancel,
-                                 resume_incomplete=self.resuming,
-                                 model=self.config.get('translation_model', 'default'),
-                                 reasoning_effort=self.config.get('translation_effort', 'medium'),
-                                 progress=lambda message: self.emit('translation', message, 40))
+            try:
+                transcribe(source['path'], chinese, cancel=self.cancel, progress=self.progress('recognition', 15, 35),
+                           asr_model=self.config.get('asr_model', 'auto'))
+                translate_chinese_srt(chinese, vietnamese, cancel=self.cancel,
+                                     resume_incomplete=self.resuming,
+                                     model=self.config.get('translation_model', 'default'),
+                                     reasoning_effort=self.config.get('translation_effort', 'medium'),
+                                     progress=lambda message: self.emit('translation', message, 40))
+            except ValueError as exc:
+                # Only these two "nothing to dub" stops, and only when the link chose to keep the video's own sound.
+                if self.config.get('keep_sound_without_speech') is True and str(exc).startswith(NO_SPEECH_MESSAGES):
+                    raise NoSpeech(str(exc)) from exc
+                raise
             digest = hash_file(vietnamese)
             cues = read_vietnamese_srt(vietnamese)
             if hash_file(vietnamese) != digest:
@@ -345,7 +358,7 @@ class Job:
 
     def ensure_review_notes(self, outputs):
         """Optional reading notes must not hide a verified, completed video."""
-        if self.config.get('subtitles'):
+        if self.config.get('subtitles') or self.state.get('no_speech'):
             return
         notes = Path(outputs['video']).parent/'Ghi-chu-ban-dich.txt'
         if notes.exists():
@@ -372,6 +385,30 @@ class Job:
         except Exception as exc:
             self.emit('review_warning', 'Video đã đủ lời đọc; chưa lưu được ghi chú bản dịch: '+str(exc))
 
+    def original_sound(self, source, reason):
+        """22/12/2026 (owner): no speech in the video -> publish its own picture and sound (opt-in per link)."""
+        from teodub.render import clear_leftover_work, render_original_sound
+        self.emit('no_speech', reason+' Giữ nguyên âm thanh gốc theo lựa chọn của link.', 45)
+        output_root = Path(self.config['output_dir'])
+        if not output_root.is_absolute():
+            raise ValueError('Chọn thư mục thành phẩm đầy đủ.')
+        name = self.state.get('output_name') or self.config.get('campaign_basename') or (_safe_title(Path(source['path']).stem)+'_'+datetime.now().strftime('%d-%m-%Y')+'_'+self.directory.name[:8])
+        name = _bounded_output_name(output_root, name, self.directory)
+        if self.state.get('render_directory'):
+            clear_leftover_work(self.state['render_directory'])
+        destination = output_root/name
+        attempt = 1
+        while destination.exists():
+            attempt += 1
+            destination = output_root/(name+f'_lan-{attempt}')
+        self.save(output_name=name, render_directory=str(destination.resolve()))
+        outputs = render_original_sound(source['path'], destination, cancel=self.cancel,
+                                        progress=self.progress('render', 45, 99))
+        self.save(no_speech=dict(reason=reason))
+        self.record_outputs(outputs)
+        return dict(status='completed', outputs=outputs, cue_count=0, speech_group_count=0,
+                    message='Video không có lời nói: đã xuất bản giữ nguyên âm thanh gốc, không lồng tiếng, không phụ đề.')
+
     def execute(self):
         self.bind()
         basename = self.config.get('campaign_basename')
@@ -383,6 +420,8 @@ class Job:
                         message='Video gốc đã sẵn sàng. Bấm Tải video và dịch Sub để chuẩn bị lời Việt.')
         from teodub.ai_models import validate_models
         validate_models(self.config)
+        if type(self.config.get('keep_sound_without_speech', False)) is not bool:
+            raise ValueError('Lựa chọn giữ âm thanh gốc cho video không lời không hợp lệ.')
         if self.config.get('mode') == 'captions':
             source = self.acquire()
             saved = self.state.get('captions')
@@ -434,6 +473,9 @@ class Job:
         outputs = self.completed_outputs()
         if outputs:
             self.ensure_review_notes(outputs)
+            if self.state.get('no_speech'):
+                return dict(status='completed', outputs=outputs, cue_count=0, speech_group_count=0,
+                            message='Video không có lời nói: thành phẩm giữ âm thanh gốc đã hoàn tất và được kiểm tra lại.')
             return dict(status='completed', outputs=outputs, cue_count=self.state['captions']['count'],
                         speech_group_count=self.state.get('speech_plan', {}).get('group_count', self.state['captions']['count']),
                         human_review_required=True, message='Thành phẩm đã hoàn tất và được kiểm tra lại.')
@@ -448,7 +490,10 @@ class Job:
             removal_preflight()
         if speed not in (.9, 1.0):
             raise ValueError('Chọn tốc độ hình 0,9× hoặc 1×.')
-        vietnamese, cues = self.captions(source)
+        try:
+            vietnamese, cues = self.captions(source)
+        except NoSpeech as stop:
+            return self.original_sound(source, str(stop))
         if wording_settings['enabled']:
             from teodub.wording import adapt_subtitles
             adapted = adapt_subtitles(vietnamese, self.directory/'captions'/'vietnamese-wording.srt',

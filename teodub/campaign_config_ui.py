@@ -22,6 +22,7 @@ BORROWED = ('voice_selection', 'local_voices', 'reference_aliases', 'wording_sel
             'fill_wording', 'update_profile_controls', 'update_subtitle_controls', 'choose_provider', 'choose_style',
             'choose_subtitle_color', 'choose_subtitle_weight', 'choose_subtitle_box', 'choose_reference')
 CHANGES = (('giọng và cách đọc', set(VOICE_KEYS)), ('tốc độ hình', {'speed'}), ('âm lượng', {'original_gain', 'voice_gain'}), ('bỏ giọng nói gốc', {'remove_original_voice'}),
+           ('video không lời', {'keep_sound_without_speech'}),
            ('Sub Việt', {'burn_subtitles', 'subtitle_color', 'subtitle_weight', 'subtitle_size', 'subtitle_box'}),
            ('từ ngữ', {'wording'}), ('mô hình AI', {'asr_model', 'translation_model', 'translation_effort'}),
            ('Google Drive', {'drive_upload'}))
@@ -85,6 +86,7 @@ class LinkConfigDialog(tk.Toplevel):
             'speed': tk.StringVar(self, value=next(iter(app.SPEEDS))),
             'original_volume': tk.StringVar(self, value='10'), 'voice_volume': tk.StringVar(self, value='100'),
             'remove_original_voice': tk.BooleanVar(self, value=False),
+            'keep_sound_without_speech': tk.BooleanVar(self, value=False),
             'burn_subtitles': tk.BooleanVar(self, value=False), 'subtitle_color': tk.StringVar(self, value='white'),
             'subtitle_weight': tk.StringVar(self, value='bold'), 'subtitle_size': tk.StringVar(self, value='13'),
             'subtitle_box': tk.StringVar(self, value='none'), 'wording_enabled': tk.BooleanVar(self, value=False),
@@ -237,6 +239,13 @@ class LinkConfigDialog(tk.Toplevel):
 
         from teodub.audio_mix_ui import AudioMixControls
         AudioMixControls(form, fields).pack(fill='x', pady=(0, 8))
+        # 22/12/2026 (owner): a video with no speech is still published, with its own sound (default: off).
+        silent = ttk.LabelFrame(form, text='Video không có lời nói', padding=10)
+        silent.pack(fill='x', pady=(0, 8))
+        ttk.Checkbutton(silent, text='Vẫn làm video không có lời nói: giữ nguyên âm thanh gốc, không lồng tiếng, không phụ đề',
+                        variable=fields['keep_sound_without_speech']).pack(anchor='w')
+        ttk.Label(silent, wraplength=900, foreground='#444444', text='Để tắt: video chỉ có nhạc hoặc tiếng động vẫn dừng báo lỗi như trước. '
+                  'Khi bật: video đó ra bản giữ nguyên tiếng gốc và đăng được như video khác. Video đã làm không bị làm lại.').pack(anchor='w', pady=(2, 0))
 
         sub = ttk.LabelFrame(form, text='Sub Việt ghi vào hình', padding=10)
         sub.pack(fill='x', pady=(0, 8))
@@ -488,6 +497,7 @@ class LinkConfigDialog(tk.Toplevel):
             self.fields[key].set(value)
         self.fields['subtitle_box'].set(style.get('subtitle_box', 'none'))  # Absent in jobs without a box.
         self.fill_audio_mix(config)
+        self.fields['keep_sound_without_speech'].set(config.get('keep_sound_without_speech') is True)
         self.fill_wording(config)
         self.fill_drive(config)
         self.rules.delete('1.0', 'end')
@@ -511,6 +521,7 @@ class LinkConfigDialog(tk.Toplevel):
         selected = dict(self.voice_selection(), **validate_models({key: fields[key].get() for key in NEW_MODELS}),
                         **validate_subtitle_style({key: value.get() for key, value in fields.items()}),
                         wording=self.wording_selection(), speed=speed, **self.audio_mix_selection(), **self.voice_removal_selection())
+        selected['keep_sound_without_speech'] = bool(fields['keep_sound_without_speech'].get())
         selected['drive_upload'] = self.drive_selection()
         selected['drive_data_dir'] = str(self.data_dir)
         return selected
@@ -520,8 +531,11 @@ class LinkConfigDialog(tk.Toplevel):
         link's old one is dropped first and cannot linger."""
         if self.base is None:
             raise ValueError('Chưa đọc được cấu hình hiện tại của link.')
-        return dict({key: value for key, value in self.base.items() if key not in ('reference_audio', 'reference_sha256')},
-                    **self.capture())
+        merged = dict({key: value for key, value in self.base.items() if key not in ('reference_audio', 'reference_sha256')},
+                      **self.capture())
+        if merged.get('keep_sound_without_speech') is False:
+            del merged['keep_sound_without_speech']  # Off is the same as never chosen: older settings stay unchanged.
+        return merged
 
     def proposal(self):
         """(settings to save, validated settings, names of what changed). Nothing is saved here."""

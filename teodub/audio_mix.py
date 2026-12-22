@@ -23,6 +23,14 @@ def validate_voice_removal(config):
     return dict(remove_original_voice=value)
 
 
+def validate_keep_sound(config):
+    """22/12/2026 (owner): a link may publish a video with no speech as it is, with its own sound (default: no)."""
+    value = config.get('keep_sound_without_speech', False)
+    if type(value) is not bool:
+        raise ValueError('Lựa chọn giữ âm thanh gốc cho video không lời không hợp lệ.')
+    return dict(keep_sound_without_speech=value)
+
+
 def validate_percent(value, label):
     """Parse a UI percentage (including Vietnamese decimals) into a gain."""
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):

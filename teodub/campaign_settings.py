@@ -33,7 +33,7 @@ def effective_job(directory, item):
 def validate_settings(settings):
     from teodub.campaign import CONFIG_KEYS
     from teodub.ai_models import validate_models
-    from teodub.audio_mix import validate_audio_mix, validate_voice_removal
+    from teodub.audio_mix import validate_audio_mix, validate_keep_sound, validate_voice_removal
     from teodub.subtitle_style import validate_subtitle_style
     from teodub.subtitle_clean import validate_clean
     from teodub.tts import validate_selection, selection_options
@@ -42,6 +42,9 @@ def validate_settings(settings):
     selected = {key: settings[key] for key in CONFIG_KEYS if key in settings}
     selected.update(validate_models(selected), **validate_audio_mix(selected), **validate_voice_removal(selected),
                     **validate_subtitle_style(selected))
+    selected.pop('keep_sound_without_speech', None)
+    if validate_keep_sound(settings)['keep_sound_without_speech']:
+        selected['keep_sound_without_speech'] = True  # Only when ticked: every older setting stays exactly as it was.
     selected['wording'] = validate_wording(selected)
     selected['subtitle_clean'] = validate_clean(selected)
     selected['drive_upload'] = drive_delivery_settings(selected)

@@ -859,3 +859,47 @@ def render_video(source_path, cues, clips, output_dir, *, speed=.9, original_gai
     caption_message = 'Sub Việt đã ghi vào hình' if subtitle_options['burn_subtitles'] else 'phụ đề Việt có thể bật/tắt'
     _notify(progress, f'Đã lưu video lồng tiếng ({caption_message}) và một SRT Việt. Cần nghe duyệt nội dung.', 100)
     return {key: str(path) for key, path in destinations.items()}
+
+
+def render_original_sound(source_path, output_dir, *, cancel=None, progress=None):
+    """22/12/2026 (owner): a video with no speech is published as it is: its own picture and sound, no voice, no captions.
+
+    Same safety as render_video: a fresh folder, a checked result, hashes written, the MP4 published last.
+    """
+    import imageio_ffmpeg
+    check_cancel(cancel)
+    source = Path(source_path).resolve(strict=True)
+    info = _video_info(source)
+    source_hash = hash_file(source)
+    output = Path(output_dir).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    destinations = dict(video=output/f'{output.name}.mp4', plan=output/'render-plan.json', quality=output/'quality.json')
+    with _work_directory(output) as work:
+        video = work/'render.partial.mp4'
+        command = [imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-nostdin', '-n', '-threads', '4', '-i', str(source),
+                   '-map', '0:v:0', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p']
+        if info['has_audio']:
+            command += ['-map', '0:a:0', '-c:a', 'aac', '-b:a', '192k', '-ar', str(RATE)]
+        command += ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '4',
+                    '-movflags', '+faststart', str(video)]
+        _notify(progress, 'Video không có lời nói: đang dựng bản giữ nguyên âm thanh gốc.', 20)
+        _run_ffmpeg(command, work, info['duration_s'], cancel, progress)
+        made = _video_info(video)
+        if (made['has_audio'] != info['has_audio'] or abs(made['duration_s']-info['duration_s']) > max(.5, 3/info['fps'])
+                or video.stat().st_size <= 0):
+            raise ValueError('Bản giữ âm thanh gốc không khớp video nguồn; chưa công bố.')
+        check_cancel(cancel)
+        if hash_file(source) != source_hash:
+            raise ValueError('Nguồn đã thay đổi trong lúc dựng; không công bố bản xuất.')
+        quality = dict(technical_pass=True, kind='original_sound_no_speech', source_sha256=source_hash,
+                       video_sha256=hash_file(video), duration_s=made['duration_s'], has_audio=made['has_audio'])
+        plan = dict(schema=1, kind='original_sound_no_speech', source=str(source), source_sha256=source_hash,
+                    duration_s=made['duration_s'], voice=None, subtitles=None)
+        atomic_json(work/'plan.json', plan)
+        quality['render_plan_sha256'] = hash_file(work/'plan.json')
+        atomic_json(work/'quality.json', quality)
+        for staged, key in ((work/'plan.json', 'plan'), (work/'quality.json', 'quality'), (video, 'video')):
+            check_cancel(cancel)
+            _publish(staged, destinations[key])
+    _notify(progress, 'Đã lưu video giữ âm thanh gốc (video không có lời nói).', 100)
+    return {key: str(path) for key, path in destinations.items()}
