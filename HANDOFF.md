@@ -1,5 +1,21 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 23/12/2026 — Release 1.0.26: Page AI auto mode schedules no-speech videos (Claude Code)
+
+Owner approvals: "duyệt nghiên cứu cách 2", "duyệt cài" (install + release 1.0.26), "duyệt liệt kê các thư mục lớn nhất của ổ C", "duyệt xóa 5 mô hình đó", "duyệt cật nhật và ghi chú dự án".
+
+1. **Why**: after 1.0.25 (+ restart, tick, save) F3 made the Mukbang no-speech videos, but Page "MukBang tàu điện" never scheduled them: `page_ai.auto_ready`
+   required a subtitle file and the task builder set `content_verified=bool(dialogue)`, which validate_plan and the prompt reject. The 1.0.25 research missed this (told the owner).
+2. **Change** (teodub/page_ai.py only, work/20261223-no-speech-ai with before/ and preview/): `_no_speech_video(campaign_dir, item, check=False)` = completed, no
+   subtitles output, a video output, message starting 'Video không có lời nói'; `check=True` also reads the effective job's state.json (`no_speech`, `rendered.outputs`
+   == item outputs). `auto_ready` = subtitle file OR that; the task gets `content_verified` + `no_speech: True` (key absent otherwise); `NO_SPEECH_RULE` (plan by title)
+   is added to the prompt only when a no-speech video is in the request, so other prompts are byte-identical. New tests/test_page_ai_no_speech.py (3; fail on old code).
+3. **Install/release**: 160 Page AI tests OK on preview and again on the installed code; installed with no worker running (commit cdb6439). Release waited for disk:
+   C: had 0.6 GB; the owner deleted the 5 unused Ollama models (gemma3:4b, qwen2.5vl:3b, qwen3-vl 4b/4b-instruct/8b-instruct, ~18 GB, pulled 30/09, no code used them)
+   -> 18.85 GB free. Release tool 14:21–14:58 (TEMP on C): 3,846 tests, 1.0.26 released (2a8aff9), GitHub release v1.0.26 with teo-code-1.0.26.zip.
+4. **Open**: offline-tested only; F3 must update + restart and watch the next auto turn. Drive upload of no-speech videos still needs subtitles (not changed;
+   Mukbang link has Drive off). Older opens unchanged ("test" campaign on D, f2 on 1.0.21, mon-an-ngon lyric dubs, F1 revoked on the web page).
+
 ## 23/12/2026 — Release 1.0.25: no-speech videos can keep their own sound (Claude Code)
 
 Owner approvals: "duyệt nghiên cứu cách A", "duyệt" (preview), "duyệt làm thử", "duyệt cài", "duyệt phát hành", "duyệt chạy lại phát hành", "duyệt cật nhật và ghi chú dự án".
