@@ -1,5 +1,67 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 23/12/2026 — Release 1.0.25: no-speech videos can keep their own sound (Claude Code)
+
+Owner approvals: "duyệt nghiên cứu cách A", "duyệt" (preview), "duyệt làm thử", "duyệt cài", "duyệt phát hành", "duyệt chạy lại phát hành", "duyệt cật nhật và ghi chú dự án".
+
+1. **Why**: F3 "Mukbang Trên tàu" had 8 failed videos (3, 8, 21, 25, 38, 58, 61 "Chưa nhận được lời nói"; 63 "Không tìm thấy lời Trung"), retried 22/12 with the same result.
+   The test on this PC (work/20261222-no-speech-test: Demucs vocals + Whisper on mon-an-ngon videos 1, 2, 3, 1518, 1800) showed the stop is correct: no speech,
+   only music/songs; the 29 finished mon-an-ngon videos dubbed song lyrics (15× the same song) or Whisper hallucinations ("字幕by索兰娅"); Videos 1, 46, 432 were sent
+   to Page "Món ăn ngon" (state submitted). The owner still wants such videos posted -> "cách A".
+2. **Change** (6 files, work/20261222-no-speech-publish with before/ and preview/): `keep_sound_without_speech` per link, default OFF, saved only when True.
+   `pipeline.Job.captions` raises `NoSpeech` only for the two messages and only when ticked; `Job.original_sound` -> new `render.render_original_sound`
+   (fresh folder, re-encode with source sound, checks duration/audio, quality + plan JSON, MP4 published last, `rendered` hashes -> posting accepts it).
+   A rerun of a finished one returns it without remaking. Checkbox in "Chỉnh sửa cấu hình" (`campaign_config_ui`), 'video không lời' in `CHANGES`; not in `made_with`.
+   New tests tests/test_keep_sound_without_speech.py (6). Live run on video 1800 (recognizer stubbed because C: was full): 25.82 s 576×1024 with AAC, hashes OK.
+3. **Install/release**: installed 22/12 (no worker; Tèo UI open — restart it), 256 related tests OK (1 known failure). Release: first run stopped on 5 timing
+   tests (page_ai_turns ×2, notification_receipts ×2, schedule_verifying) because TEMP was D: (WD Purple HDD; events stamped 1–3 s after the frozen test clock);
+   with TEMP on C they pass in 16 s. Second run 23/12 08:46–09:18: 3,843 tests, released 1.0.25 (6908a21 + 73715fe).
+4. **Open**: F3 update + tick + "Thử lại"; checkbox not yet seen on a real screen; C: on this PC ~1 GB free; "test" campaign 31 videos blocked by the move to D (option 1 pending).
+   Facebook may treat unchanged-sound videos as less original — owner told to post a few first.
+
+## 22/12/2026 — Release 1.0.24, two web-page changes, Kỹ Năng Câu Cá look (Claude Code)
+
+Owner approvals: "duyệt sửa và kiểm tra đi", "duyệt cài, tôi đã đóng tèo rồi", "duyệt ra bản" (1.0.24, 21/12); "duyệt làm bản xem trước", "duyệt cài" (web 22/12, twice).
+
+1. **1.0.24** (work/20261221-ready-line): f2's Sinh Tồn (account F17) stopped 38 times with "Video chưa sẵn sàng" because Facebook's Vietnamese ready line
+   "Bạn có thể bắt đầu rồi! Chúng tôi không phát hiện vấn đề nào về bản quyền. Xem chi tiết" was not in `COMPOSER_SCRIPT` pageSafe: Tèo waited 15 min and
+   never clicked Đăng. Fixed in `facebook_web_post.py` (regex + wait message) with two tests (17/17 in test_page_full_composer; failed before the fix).
+   Installed on this PC 21/12 (Tèo closed), commits bff19a1 + fa06883, release tool 3,837 tests, GitHub release created, main = origin/main.
+   Offline-tested only; f2 (1.0.21) and F3 (1.0.22) still have to update.
+2. **Web page, Số liệu** (work/20261222-range-posts, deployed 22/12 ~09:20, version 7e64a690, previous 59cb26f7): "Đăng hôm nay" becomes "Bài đăng · N ngày"
+   when the range is not Hôm nay (from /api/van-hanh, same `summarize`, days counted like Vận hành, ending today); "số cũ" badge on "Lấy lúc" older than 2 days,
+   "thiếu dữ liệu" per row, column not sortable then. Cause of the owner's "does not match Vận hành": different ranges (Facebook ends yesterday) and the old column
+   was always today's count. Real Facebook numbers (views) are still the machine's last read, so F3 shows 14/12–20/12 and Love Sashimi 01/12 (stale).
+3. **Web page, hide failed posts for role "xem"** (work/20261222-hide-errors, deployed 22/12 ~10:10, version 2f520215): display only; the API still sends failed
+   counts and the owner's view is unchanged. 4 css lines added (.op-wait). Both deploys: only public/app.js + src/assets.js (+css), 79 node tests, Chrome offline checks.
+   Not seen by Claude on the real page (no login); the owner's screenshot of the 28-day view showed the new column working.
+4. **F1 revoked**: this PC's Tèo status says 401 "Máy này đã bị thu hồi" since 21/12 15:59, so the page shows only f2 and F3 (11 Pages). Owner not yet asked/answered
+   whether on purpose; restore = Máy → F1 → "Cấp mã mới" and paste in "Web số liệu…".
+5. **Kỹ Năng Câu Cá** (f2, account F2; Page ID 61594903914921): from the log zip of 21/12 (scratchpad copy): 92 schedules, all posts up to 20/12 18:00 seen "1/1 on the Page";
+   the banner "Dừng — cần kiểm tra lỗi" is the last post's label (receipt evidence missing → never auto "published"). No schedule after 20/12 18:00 ("Chờ đăng: 0").
+   Why no new schedule is UNKNOWN; this PC has no data of that Page. Proposed a read-only f2 zip; owner has not answered.
+6. Wrangler login lesson: a background-task "completed" notice only means the launching shell ended; check `wrangler whoami` and `login.log` ("Successfully logged in")
+   instead of waiting; the owner must press Allow within ~2 min, one Cloudflare tab only. Always `wrangler logout` after the deploy.
+7. Docs: CLAUDE.md and HANDOFF.md edited 21/12 and 22/12, NOT committed or pushed (owner has not asked). Backups in work/20261222-docs/before-docs/.
+
+## 21/12/2026 — Release 1.0.23: post history sender for the "Vận hành" page (Claude Code)
+
+Owner 21/12: "duyệt" (install, Tèo closed), then "duyệt ra bản 1.0.23". Evidence: `work/20261221-ops-install/`
+(before/stats_share.py, release-notes-1.0.23.txt, release-run.log, before-docs/); staged code from `work/20261217-operations/stage`.
+
+1. Why the page said "Chưa gửi lịch sử": the web side was deployed 18/12 (work/20261217-operations, 20261218-ui) but no Tèo
+   sent the new fields yet. Live Tèo differed from the stage in exactly stats_share.py and the new stats_operations.py.
+2. Offline tests on the stage copy: `test_stats*` + numbers/posts-today = 95 OK, schedule modules = 91 OK.
+3. Installed 21/12 ~08:48 with Tèo closed (no launch.py process): stats_share.py + stats_operations.py, sha256 equal to the stage.
+   F1 (re-issued code) sent 08:59:34: 16 Pages, all with `ops` (525 posts in 60 days), 39 KB, rebuilt digest = sent digest.
+   A second try one second later got 429 "đợi một phút" (normal). The owner's page check of F1 was not reported before release.
+4. Released: commit 8003053 (3 files), `scripts/release.py --version 1.0.23 --notes-file ... --yes`: 3,835 tests, commit b1dcebd
+   "Phiên bản 1.0.23", GitHub release created. f2 (1.0.21) and F3 (1.0.22) must press "Cập nhật phiên bản" then
+   "Khởi động lại, giữ công việc".
+5. Answered: "Thu hồi" hides a machine's Pages on Số liệu and Vận hành (queries filter `thu_hoi = 0`), data stays in D1; "Cấp mã mới"
+   brings it back; "Xóa hẳn" (only after revoking) deletes its row and `lich_su`.
+6. Not verified: the page itself with real F1 data (Claude has no login); f2/F3 after updating.
+
 ## 14/12/2026 — "Web số liệu" Tèo side installed on this PC (Claude Code)
 
 Owner 14/12: "duyệt cài" (the owner closed Tèo; installed 16:50:11). Evidence: `work/20261212-page-stats-all-machines/`
