@@ -68,13 +68,15 @@ class ScheduleCompactDialog(tk.Toplevel):
             moved = entry['due_at'] != entry['old_due_at']
             self.tree.insert('', 'end', tags=('moved',) if moved else (), values=(
                 entry['label'], display_time(entry['old_due_at']),
-                display_time(entry['due_at'])+('  ← sớm hơn' if moved else '  (giữ nguyên)')))
+                display_time(entry['due_at'])+(('  ← sớm hơn'+(' (dọn dấu cũ)' if entry['revive'] else '')) if moved else '  (giữ nguyên)')))
         total = len(plan['entries'])
         skipped = ', '.join(f'{count} {SKIPPED_TEXT[key]}' for key, count in plan['skipped'].items())
         if not total:
             self.summary.set('Page này chưa có lịch video nào đủ điều kiện để dồn.')
         else:
             self.summary.set(f"{total} lịch video đang chờ · {plan['changed']} lịch sẽ được kéo sớm lên."
+                             +(f" {plan['revived']} lịch còn dấu \"đang kiểm tra\" cũ (Tèo từng bị dừng ngang, chưa gửi lần nào): Tèo tạm dừng, đổi giờ rồi bật lại từng lịch đó."
+                               if plan['revived'] else '')
                              +('' if plan['changed'] else ' Lịch đã liền, không có gì để dồn.'))
         self.status.set(('Giữ nguyên: '+skipped+'. ' if skipped else '')+
                         ('Bấm Lưu lịch đã dồn để áp dụng. Tèo đăng đúng các giờ mới; giữ Tèo mở và Chrome có phiên đăng nhập.'
@@ -87,10 +89,18 @@ class ScheduleCompactDialog(tk.Toplevel):
         self.saving = True
         self.save_button.configure(state='disabled')
         try:
-            moved = apply_plan(self.controller, self.account_id, self.page_key, self.plan)
-            self.panel.status.set(f'Đã dồn lịch cho liền: {moved} lịch được kéo sớm lên các giờ đăng còn trống của Page.')
+            report = []
+            moved = apply_plan(self.controller, self.account_id, self.page_key, self.plan, report)
+            text = f'Đã dồn lịch cho liền: {moved} lịch được kéo sớm lên các giờ đăng còn trống của Page.'
+            self.panel.status.set(text+(' Chưa xong: '+' | '.join(report) if report else ''))
             self.panel.refresh()
-            self.destroy()
+            if report:  # Keep the window open so the owner reads what could not move.
+                self.saving = False
+                self.plan = None
+                self.status.set(text+'\n'+'\n'.join(report))
+                self.save_button.configure(state='disabled')
+            else:
+                self.destroy()
         except (OSError, ValueError, RuntimeError, tk.TclError) as exc:
             self.saving = False
             self.status.set(str(exc))

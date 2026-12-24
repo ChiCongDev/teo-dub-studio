@@ -9,7 +9,13 @@ Page, the same rule as the bulk re-plan). A video is only ever moved EARLIER; on
 Each appointment keeps its video, caption, draft and state; only `due_at` moves (`PageScheduleStore.retime`, ONE transaction, the old
 times are kept in `schedule_reorders`). Text posts, sent / stopped / soon-due appointments, videos waiting for a new voice, and the
 times Facebook already holds for the Page stay where they are and are never taken. A Page whose "Hẹn giờ đăng trên Facebook" is on is
-refused (Tèo lays those days out in blocks itself). Nothing here posts, opens Chrome or calls an AI."""
+refused (Tèo lays those days out in blocks itself). Nothing here posts, opens Chrome or calls an AI.
+
+24/12/2026 (owner "cách 2"): an appointment Tèo lost right at its first step ("kiểm tra nội dung", phase 'validate') keeps that mark after
+Tèo re-arms it, and the store refuses to retime it. When the evidence proves nothing was ever sent (no attempt, request or result on the
+schedule; the draft untouched: state draft/failed, no review/receipt/tracking/assets/links, no event past 'draft') it is moved the way the
+owner does by hand ("Tạm dừng" → "Đổi giờ" → "Bật"): `controller.pause`, `store.reschedule`, `controller.start`. If a step fails the
+appointment is armed again at its old time, or left paused and reported."""
 from collections import Counter
 import time
 
@@ -21,6 +27,23 @@ SAFE_SECONDS = 900  # An appointment this close to its time is left alone so not
 
 def _untouched(row):
     return not any(row.get(field) for field in ('attempted_at', 'request_id', 'phase', 'finished_at'))
+
+
+NEVER_SENT_FIELDS = ('browser_review', 'browser_receipt', 'browser_tracking', 'remote_assets', 'external_id', 'external_url', 'manual_url')
+SENT_EVENTS = ('review', 'submitting', 'processing', 'published', 'unknown')  # The same proof `PageScheduleStore.arm_now` asks for.
+
+
+def stale_validate(store, row):
+    """True for an armed row whose only mark is a leftover phase 'validate' and whose post was never touched (see the module doc)."""
+    if row['phase'] != 'validate' or any(row[field] for field in ('attempted_at', 'request_id', 'finished_at')):
+        return False
+    try:
+        post = store.activity.post(row['account_id'], row['page_key'], row['post_id'])
+        events = store.activity.events(row['account_id'], row['page_key'], row['post_id'])
+    except (OSError, ValueError, KeyError):
+        return False
+    return (not post['archived'] and post['state'] in {'draft', 'failed'} and not any(post.get(key) for key in NEVER_SENT_FIELDS)
+            and not any(event['state'] in SENT_EVENTS for event in events))
 
 
 def _facebook_times(store, account_id, page_key):
@@ -45,7 +68,7 @@ def build_plan(controller, account_id, page_key, *, clock=None):
     if facebook_on:
         raise ValueError('Page này đang bật "Hẹn giờ đăng trên Facebook": Tèo tự xếp các ngày đó theo từng đợt. '
                          'Không dồn lịch ở đây để tránh đăng trùng giờ.')
-    skipped, pool, manifests = Counter(), [], {}
+    skipped, pool, manifests, revive = Counter(), [], {}, set()
     rows = store.list(account_id, page_key)
     for row in rows:
         if row['state'] != 'armed':
@@ -53,7 +76,7 @@ def build_plan(controller, account_id, page_key, *, clock=None):
         source = row['source']
         if source.get('kind') == 'text' or not source.get('path'):
             skipped['text'] += 1
-        elif not _untouched(row) or row['id'] not in controller.active:
+        elif row['id'] not in controller.active or (not _untouched(row) and not stale_validate(store, row)):
             skipped['busy'] += 1
         elif row['due_at'] <= clock+SAFE_SECONDS:
             skipped['soon'] += 1
@@ -61,6 +84,8 @@ def build_plan(controller, account_id, page_key, *, clock=None):
             skipped['voice'] += 1
         else:
             pool.append(row)
+            if not _untouched(row):
+                revive.add(row['id'])
     pool.sort(key=lambda row: (row['due_at'], row['created_at'], row['id']))
     ids = {row['id'] for row in pool}
     fixed = [row for row in rows if row['id'] not in ids and row['state'] not in GONE]
@@ -76,26 +101,61 @@ def build_plan(controller, account_id, page_key, *, clock=None):
                 new = stamp  # Only ever earlier; the order of the videos stays.
         except ValueError:
             pass
-        entries.append(dict(id=row['id'], label=row['source'].get('label', row['id']), old_due_at=row['due_at'], due_at=new))
+        entries.append(dict(id=row['id'], label=row['source'].get('label', row['id']), old_due_at=row['due_at'], due_at=new,
+                            revive=row['id'] in revive))
         last = max(last, new)
     return dict(entries=entries, clock=clock, skipped=dict(skipped), times=times,
-                changed=sum(entry['due_at'] != entry['old_due_at'] for entry in entries))
+                changed=sum(entry['due_at'] != entry['old_due_at'] for entry in entries),
+                revived=sum(entry['revive'] and entry['due_at'] != entry['old_due_at'] for entry in entries))
 
 
 def signature(plan):
-    return [(entry['id'], entry['old_due_at'], entry['due_at']) for entry in plan['entries']]
+    return [(entry['id'], entry['old_due_at'], entry['due_at'], entry['revive']) for entry in plan['entries']]
 
 
-def apply_plan(controller, account_id, page_key, previewed):
-    """Rebuild the plan now. If it differs from what the owner saw, change nothing; otherwise move the times. Returns how many moved."""
+def _message(entry):
+    return ('Đã dồn lịch cho liền: giờ đăng mới '+display_time(entry['due_at'])+' (UTC+7), sớm hơn giờ cũ '+display_time(entry['old_due_at'])
+            +'. Giữ Tèo chạy và Chrome có phiên đăng nhập.')
+
+
+def _revive(controller, entry):
+    """Pause → new time → arm again, the owner's own three steps, for one appointment with a leftover 'validate' mark."""
+    ident, store = entry['id'], controller.store
+    controller.pause(ident)
+    try:
+        store.reschedule(ident, entry['due_at'])
+        controller.start(ident)
+    except (OSError, ValueError, RuntimeError) as exc:
+        try:  # Arm it again (at the time it has now) when that is possible; otherwise it stays unarmed and the owner is told.
+            if ident not in controller.active:
+                controller.start(ident)
+            after = 'đã bật lại, giờ hiện tại '+display_time(store.get(ident)['due_at'])+' (UTC+7)'
+        except (OSError, ValueError, RuntimeError):
+            after = 'lịch chưa được bật: chọn dòng đó rồi bấm Bật phần đã chọn'
+        raise ValueError(f"{entry['label']}: chưa dời được ({exc}); {after}.") from None
+    store.update(ident, message=_message(entry))
+
+
+def apply_plan(controller, account_id, page_key, previewed, report=None):
+    """Rebuild the plan now. If it differs from what the owner saw, change nothing; otherwise move the times. Returns how many moved.
+    The ordinary rows move in ONE transaction first; the rows with a leftover 'validate' mark follow one by one (a failure is appended
+    to `report` and the others still go on)."""
     plan = build_plan(controller, account_id, page_key)
     if signature(plan) != signature(previewed):
         raise ValueError('Lịch của Page đã thay đổi từ lúc xem trước; bấm Xem lại rồi lưu lại. Chưa đổi lịch nào.')
     moves = [entry for entry in plan['entries'] if entry['due_at'] != entry['old_due_at']]
-    if not moves:
-        return 0
-    controller.store.retime(account_id, page_key, {entry['id']: entry['due_at'] for entry in moves},
-                            {entry['id']: entry['old_due_at'] for entry in moves},
-                            {entry['id']: 'Đã dồn lịch cho liền: giờ đăng mới '+display_time(entry['due_at'])+' (UTC+7), sớm hơn giờ cũ '
-                             +display_time(entry['old_due_at'])+'. Giữ Tèo chạy và Chrome có phiên đăng nhập.' for entry in moves})
-    return len(moves)
+    plain = [entry for entry in moves if not entry['revive']]
+    if plain:
+        controller.store.retime(account_id, page_key, {entry['id']: entry['due_at'] for entry in plain},
+                                {entry['id']: entry['old_due_at'] for entry in plain}, {entry['id']: _message(entry) for entry in plain})
+    moved = len(plain)
+    for entry in moves:
+        if entry['revive']:
+            try:
+                _revive(controller, entry)
+                moved += 1
+            except (OSError, ValueError, RuntimeError) as exc:
+                if report is None:
+                    raise
+                report.append(str(exc))
+    return moved

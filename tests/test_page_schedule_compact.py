@@ -271,6 +271,110 @@ class CompactTests(unittest.TestCase):
         self.assertEqual((plan['entries'], plan['changed']), ([], 0))
         self.assertEqual(self.apply(plan), 0)
 
+    # ---- 24/12/2026 "cách 2": a leftover phase 'validate' on a row that was never sent ----------------------------------------
+    def stale(self, number, when):
+        ident = self.armed(number, when)
+        self.store.update(ident, phase='validate')  # What a Tèo stop at the first step leaves behind.
+        return ident
+
+    def test_a_leftover_validate_mark_on_a_never_sent_row_is_moved_like_the_owner_does_by_hand(self):
+        self.armed(95, at(3, '06:00'))
+        self.armed(93, at(3, '17:20'))
+        stale = self.stale(88, at(4, '11:00'))
+        self.armed(97, at(5, '17:20'))
+        before = self.store.get(stale)
+        plan = self.plan()
+        entry = next(item for item in plan['entries'] if item['id'] == stale)
+        self.assertTrue(entry['revive'])
+        self.assertEqual((plan['changed'], plan['revived'], plan['skipped']), (4, 1, {}))
+        self.assertEqual(self.apply(plan), 4)
+        self.assertEqual([self.due(n) for n in (95, 93, 88, 97)],
+                         [at(1, '06:00'), at(1, '07:00'), at(1, '09:00'), at(1, '11:00')])  # Order kept, no hole left.
+        row = self.store.get(stale)
+        self.assertEqual((row['state'], row['attempted_at'], row['request_id'], row['finished_at']), ('armed', '', '', ''))
+        self.assertIn(stale, self.controller.active)
+        self.assertIn('Đã dồn lịch cho liền', row['message'])
+        for key in ('post_id', 'body', 'snapshot', 'source', 'created_at'):
+            self.assertEqual(row[key], before[key], key)
+        self.owner.submit_page_browser.assert_not_called()
+
+    def test_a_validate_mark_is_refused_when_the_post_was_touched_or_anything_was_sent(self):
+        cases = {}
+        touched = self.stale(1, at(3, '06:00'))
+        scope = (self.account, self.page, self.store.get(touched)['post_id'])
+        self.store.activity.transition(*scope, 'preparing', 'Synthetic preparation', expected={'draft'})  # Draft no longer 'draft'.
+        cases['post touched'] = touched
+        attempted = self.stale(2, at(3, '07:00'))
+        self.store.update(attempted, attempted_at='synthetic attempted')
+        cases['attempted'] = attempted
+        requested = self.stale(3, at(3, '09:00'))
+        self.store.update(requested, request_id='synthetic-request')
+        cases['request'] = requested
+        publish = self.armed(4, at(3, '11:00'))
+        self.store.update(publish, phase='publish')  # Only 'validate' qualifies.
+        cases['other phase'] = publish
+        plan = self.plan()
+        self.assertEqual(plan['entries'], [])
+        self.assertEqual(plan['skipped'], {'busy': 4})
+        before = {name: self.store.get(ident) for name, ident in cases.items()}
+        self.assertEqual(self.apply(plan), 0)
+        for name, ident in cases.items():
+            self.assertEqual(self.store.get(ident), before[name], name)
+
+    def test_a_sent_event_on_the_post_blocks_the_validate_exception(self):
+        ident = self.stale(1, at(3, '06:00'))
+        row = self.store.get(ident)
+        with self.store.activity.database() as conn:
+            conn.execute("INSERT INTO events (post_id,at,state,message) VALUES (?,?,?,?)", (row['post_id'], 'x', 'submitting', 'Synthetic'))
+        self.assertEqual(self.plan()['entries'], [])
+
+    def test_the_post_touched_after_the_preview_changes_nothing(self):
+        ident = self.stale(1, at(3, '06:00'))
+        plan = self.plan()
+        scope = (self.account, self.page, self.store.get(ident)['post_id'])
+        self.store.activity.transition(*scope, 'preparing', 'Synthetic preparation', expected={'draft'})
+        before = self.store.get(ident)
+        with self.assertRaisesRegex(ValueError, 'đã thay đổi'):
+            self.apply(plan)
+        self.assertEqual(self.store.get(ident), before)
+
+    def test_when_a_step_fails_the_row_is_armed_again_and_the_others_still_move(self):
+        plain = self.armed(1, at(3, '06:00'))
+        stale = self.stale(2, at(3, '07:00'))
+        plan = self.plan()
+        report = []
+        with patch.object(self.controller.store, 'reschedule', side_effect=ValueError('Synthetic failure')):
+            moved = self.apply_with(plan, report)
+        self.assertEqual(moved, 1)  # The ordinary row moved; the stale one did not.
+        self.assertEqual(self.due(1), at(1, '06:00'))
+        row = self.store.get(stale)
+        self.assertEqual((row['state'], row['due_at']), ('armed', at(3, '07:00')))
+        self.assertIn(stale, self.controller.active)
+        self.assertEqual(len(report), 1)
+        self.assertIn('Synthetic failure', report[0])
+        self.assertIn('đã bật lại', report[0])
+
+    def test_when_it_cannot_be_armed_again_it_stays_unarmed_and_says_so(self):
+        stale = self.stale(1, at(3, '06:00'))
+        plan = self.plan()
+        report = []
+        with patch.object(self.controller.store, 'reschedule', side_effect=ValueError('Synthetic failure')), \
+                patch.object(self.controller, 'start', side_effect=ValueError('Synthetic start failure')):
+            self.assertEqual(self.apply_with(plan, report), 0)
+        self.assertEqual(self.store.get(stale)['state'], 'paused')
+        self.assertNotIn(stale, self.controller.active)
+        self.assertIn('chưa được bật', report[0])
+        again = self.stale(5, at(3, '09:00'))
+        plan = self.plan()
+        self.assertTrue(plan['entries'][0]['revive'])
+        with patch.object(self.controller.store, 'reschedule', side_effect=ValueError('x')), self.assertRaises(ValueError):
+            self.apply_with(plan, None)  # Without a report list the failure is raised.
+        self.assertEqual(self.store.get(again)['state'], 'armed')
+
+    def apply_with(self, plan, report):
+        with self.clock_patcher_active():
+            return apply_plan(self.controller, self.account, self.page, plan, report)
+
     def test_it_never_uses_the_quarter_hour_before_the_planning_clock(self):
         self.armed(1, at(3, '06:00'))
         plan = self.plan()
@@ -351,6 +455,22 @@ class CompactDialogTests(unittest.TestCase):
         self.assertIn('không có gì để dồn', dialog.summary.get())
         panel.destroy()
         self.assertFalse(dialog.winfo_exists())
+
+    def test_a_leftover_validate_mark_is_listed_saved_and_a_failure_keeps_the_window_open(self):
+        ids = self.waiting(2)
+        self.store.update(ids[1], phase='validate')
+        panel, dialog = self.open_dialog()
+        self.assertIn('dấu "đang kiểm tra" cũ', dialog.summary.get())
+        self.assertIn('(dọn dấu cũ)', ' '.join(str(dialog.tree.item(i, 'values')) for i in dialog.tree.get_children()))
+        patches = (patch('teodub.page_schedule_compact.page_times', return_value=TIMES),
+                   patch('teodub.page_schedule_compact._facebook_times', return_value=(False, [])),
+                   patch.object(self.store, 'reschedule', side_effect=ValueError('Synthetic failure')))
+        with patches[0], patches[1], patches[2]:
+            dialog.save()
+        self.assertTrue(dialog.winfo_exists())  # The owner reads what could not move.
+        self.assertIn('Synthetic failure', dialog.status.get())
+        self.assertIn('Chưa xong', panel.status.get())
+        self.assertEqual(str(dialog.save_button['state']), 'disabled')
 
 
 if __name__ == '__main__':
