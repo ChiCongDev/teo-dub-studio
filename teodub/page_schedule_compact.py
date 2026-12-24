@@ -1,0 +1,101 @@
+"""24/12/2026 (owner): "Dồn lịch cho liền…" on a Page's schedule — pull the waiting videos forward into the Page's own free posting times.
+
+Why: after the owner presses "Đăng ngay" on some videos (or videos were sent early), their old times stay empty and the days after
+them are left with holes. Nothing moves the later videos up by itself.
+
+What it does: the Page's armed, never-touched video appointments are taken in their present order and each one is given the EARLIEST
+free posting time of the Page (the Page's daily times, no limit per day, every post at least `open_gap(times)` from any other post of the
+Page, the same rule as the bulk re-plan). A video is only ever moved EARLIER; one that would not get an earlier time keeps its own.
+Each appointment keeps its video, caption, draft and state; only `due_at` moves (`PageScheduleStore.retime`, ONE transaction, the old
+times are kept in `schedule_reorders`). Text posts, sent / stopped / soon-due appointments, videos waiting for a new voice, and the
+times Facebook already holds for the Page stay where they are and are never taken. A Page whose "Hẹn giờ đăng trên Facebook" is on is
+refused (Tèo lays those days out in blocks itself). Nothing here posts, opens Chrome or calls an AI."""
+from collections import Counter
+import time
+
+from teodub.page_schedule import display_time
+from teodub.page_schedule_replan import GONE, free_slots, page_times
+
+SAFE_SECONDS = 900  # An appointment this close to its time is left alone so nothing changes under a preparation.
+
+
+def _untouched(row):
+    return not any(row.get(field) for field in ('attempted_at', 'request_id', 'phase', 'finished_at'))
+
+
+def _facebook_times(store, account_id, page_key):
+    """The minutes Facebook already holds for this Page (a row Facebook no longer holds does not count), and whether the Page has the
+    Facebook schedule turned on."""
+    from teodub.page_schedule_facebook import check_of, entry, load
+    on = bool(entry(store, account_id, page_key).get('enabled'))
+    held = [float(item['at']) for item in load(store)['rows'].values()
+            if (item.get('account_id'), item.get('page_key')) == (account_id, page_key)
+            and check_of(item) not in {'missing', 'posted', 'lost'}]
+    return on, held
+
+
+def build_plan(controller, account_id, page_key, *, clock=None):
+    from teodub.page_schedule_voice import blocked_reason
+    clock = time.time() if clock is None else clock
+    store = controller.store
+    times = page_times(store.data_dir, account_id, page_key)
+    if not times:
+        raise ValueError('Page chưa có giờ đăng mỗi ngày. Đặt giờ đăng ở cửa sổ quản lý Page (AI → giờ đăng) rồi dồn lịch.')
+    facebook_on, held = _facebook_times(store, account_id, page_key)
+    if facebook_on:
+        raise ValueError('Page này đang bật "Hẹn giờ đăng trên Facebook": Tèo tự xếp các ngày đó theo từng đợt. '
+                         'Không dồn lịch ở đây để tránh đăng trùng giờ.')
+    skipped, pool, manifests = Counter(), [], {}
+    rows = store.list(account_id, page_key)
+    for row in rows:
+        if row['state'] != 'armed':
+            continue
+        source = row['source']
+        if source.get('kind') == 'text' or not source.get('path'):
+            skipped['text'] += 1
+        elif not _untouched(row) or row['id'] not in controller.active:
+            skipped['busy'] += 1
+        elif row['due_at'] <= clock+SAFE_SECONDS:
+            skipped['soon'] += 1
+        elif blocked_reason(row, manifests):
+            skipped['voice'] += 1
+        else:
+            pool.append(row)
+    pool.sort(key=lambda row: (row['due_at'], row['created_at'], row['id']))
+    ids = {row['id'] for row in pool}
+    fixed = [row for row in rows if row['id'] not in ids and row['state'] not in GONE]
+    fixed += [dict(state='submitted', due_at=at, source={}) for at in held]  # What Facebook holds is never taken.
+    entries, last = [], clock+SAFE_SECONDS
+    for index, row in enumerate(pool):
+        ahead = [dict(state='armed', due_at=other['due_at'], source={}) for other in pool[index+1:]]
+        done = [dict(state='armed', due_at=entry['due_at'], source={}) for entry in entries]
+        new = row['due_at']
+        try:
+            stamp = free_slots(times, 1, fixed+done+ahead, clock, last, cap=False)[0]
+            if stamp < row['due_at']:
+                new = stamp  # Only ever earlier; the order of the videos stays.
+        except ValueError:
+            pass
+        entries.append(dict(id=row['id'], label=row['source'].get('label', row['id']), old_due_at=row['due_at'], due_at=new))
+        last = max(last, new)
+    return dict(entries=entries, clock=clock, skipped=dict(skipped), times=times,
+                changed=sum(entry['due_at'] != entry['old_due_at'] for entry in entries))
+
+
+def signature(plan):
+    return [(entry['id'], entry['old_due_at'], entry['due_at']) for entry in plan['entries']]
+
+
+def apply_plan(controller, account_id, page_key, previewed):
+    """Rebuild the plan now. If it differs from what the owner saw, change nothing; otherwise move the times. Returns how many moved."""
+    plan = build_plan(controller, account_id, page_key)
+    if signature(plan) != signature(previewed):
+        raise ValueError('Lịch của Page đã thay đổi từ lúc xem trước; bấm Xem lại rồi lưu lại. Chưa đổi lịch nào.')
+    moves = [entry for entry in plan['entries'] if entry['due_at'] != entry['old_due_at']]
+    if not moves:
+        return 0
+    controller.store.retime(account_id, page_key, {entry['id']: entry['due_at'] for entry in moves},
+                            {entry['id']: entry['old_due_at'] for entry in moves},
+                            {entry['id']: 'Đã dồn lịch cho liền: giờ đăng mới '+display_time(entry['due_at'])+' (UTC+7), sớm hơn giờ cũ '
+                             +display_time(entry['old_due_at'])+'. Giữ Tèo chạy và Chrome có phiên đăng nhập.' for entry in moves})
+    return len(moves)

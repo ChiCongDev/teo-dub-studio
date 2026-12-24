@@ -357,6 +357,7 @@ class PageSchedulePanel(ttk.Frame):
         self.recovery_window = None
         self.replan_window = None
         self.likes_window = None
+        self.compact_window = None
         self.check_window = None
         self.now_window = None
         self.now_preview = None
@@ -437,6 +438,8 @@ class PageSchedulePanel(ttk.Frame):
         self.replan_button.pack(side='left', padx=(12, 0))
         self.likes_button = ttk.Button(recreate_actions, text='Xếp theo lượt thích…', command=self.open_likes)
         self.likes_button.pack(side='left', padx=(12, 0))
+        self.compact_button = ttk.Button(recreate_actions, text='Dồn lịch cho liền…', command=self.open_compact)
+        self.compact_button.pack(side='left', padx=(12, 0))
         self.show_removed_check = ttk.Checkbutton(recreate_actions, text='Hiện video đã xóa',
                                                  variable=self.show_removed, command=self.refresh)
         self.show_removed_check.pack(side='right')
@@ -524,6 +527,20 @@ class PageSchedulePanel(ttk.Frame):
         try:
             from teodub.page_schedule_likes_ui import ScheduleLikesDialog
             self.likes_window = ScheduleLikesDialog(self)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self.status.set(str(exc))
+
+    def open_compact(self):
+        """24/12/2026: the Page's waiting videos move forward into its free posting times (preview first)."""
+        if self.compact_window is not None and self.compact_window.winfo_exists():
+            self.compact_window.lift()
+            return
+        if self.bulk_busy:
+            self.status.set('Đang xử lý nhiều lịch; đợi xong rồi bấm Dồn lịch cho liền.')
+            return
+        try:
+            from teodub.page_schedule_compact_ui import ScheduleCompactDialog
+            self.compact_window = ScheduleCompactDialog(self)
         except (OSError, ValueError, RuntimeError) as exc:
             self.status.set(str(exc))
 
@@ -1061,5 +1078,7 @@ class PageSchedulePanel(ttk.Frame):
             self.replan_window.destroy()
         if self.likes_window is not None:
             self.likes_window.destroy()
+        if self.compact_window is not None:
+            self.compact_window.destroy()
         if self.check_window is not None:
             self.check_window.destroy()
