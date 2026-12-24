@@ -1,5 +1,15 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 24/12/2026 — "Dồn lịch cho liền…" button on the Page schedule tab (Claude Code)
+
+Owner approval: "phương án a, làm đi" (every free Page time, no daily cap). RELEASED as 1.0.27 on 24/12 (owner "duyệt cài"; commits 4fab0d9 + db97ff3, release tool ran 3,867 tests, exit 0, released 09:48–~10:30); installed on this PC with no worker running; it shows after "Khởi động lại, giữ công việc". Staff PCs (F2, F3) get it with "Cập nhật phiên bản" + restart while no post is preparing.
+
+1. **Why**: after "Đăng ngay" on some videos the later videos keep their old far times, leaving empty days (du lịch toàn cầu: 25–26/12 empty, videos on 27–29/12).
+2. **Change**: new `teodub/page_schedule_compact.py` (plan/apply), `page_schedule_compact_ui.py` (dialog: preview table old → new, Lưu lịch đã dồn), 19 lines added to `page_schedule_ui.py` (button, `open_compact`, window close). No store/controller/publisher code changed; hashes of page_schedule.py, _replan, _likes, _facebook, _voice identical before/after (work/20261224-compact-schedule/before/hashes.txt).
+3. **Rules**: pool = armed + untouched (`attempted_at/request_id/phase/finished_at` empty) + video + in `controller.active` + > 15 min ahead + not voice-blocked; in order, each takes the earliest free Page time (`free_slots(cap=False)`), only if earlier than its own time; reserved = every other row, text posts, Facebook-held minutes; refused when the Page has "Hẹn giờ đăng trên Facebook" on or no daily times; saved by `store.retime` (all or none, `schedule_reorders` keeps old times); apply re-plans and refuses if the preview no longer matches.
+4. **Verification** (offline): tests/test_page_schedule_compact.py 21 tests (4 mutations of the logic each turn it red); 586 related tests OK (the one import error was `test_post_look` needing `PYTHONPATH=tests`; 67 OK when run that way); dry run on a COPY of the real data: Video 95 27/12 06:00 → 24/12 11:00, Video 93 27/12 17:20 → 24/12 15:00; Video 88 (28/12 11:00) kept because it still has phase `validate` from an interrupted run (retime refuses such rows; not changed). Real schedules.sqlite3 was never opened by the tests (hash unchanged). Logs in work/20261224-compact-schedule.
+5. **Open**: no live click on a real Page yet (offline-tested only).
+
 ## 23/12/2026 — Release 1.0.26: Page AI auto mode schedules no-speech videos (Claude Code)
 
 Owner approvals: "duyệt nghiên cứu cách 2", "duyệt cài" (install + release 1.0.26), "duyệt liệt kê các thư mục lớn nhất của ổ C", "duyệt xóa 5 mô hình đó", "duyệt cật nhật và ghi chú dự án".

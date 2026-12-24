@@ -1,5 +1,12 @@
 # Tèo Dub Studio
 
+## Nút mới "Dồn lịch cho liền…" — 24/12/2026
+
+- Ở tab **Lịch đăng** của Page, bên cạnh "Xếp theo lượt thích…". Khi bạn bấm **Đăng ngay** vài video, các giờ cũ của chúng bị bỏ trống và lịch bị thưa. Nút này kéo các video đang chờ **sớm lên** vào những giờ đăng còn trống của Page (các giờ đăng mỗi ngày trong thiết lập AI), giữ nguyên thứ tự.
+- Có bảng xem trước **giờ cũ → giờ mới**; chỉ khi bấm **Lưu lịch đã dồn** mới đổi. Video chỉ được dời sớm hơn, không bao giờ muộn hơn; video, caption và trạng thái giữ nguyên.
+- Không đụng tới: bài chữ, bài đã gửi hoặc đang xử lý, bài tạm dừng, bài sắp đến giờ (trong 15 phút), video đang chờ giọng mới, và các giờ Facebook đã giữ. Page đang bật "Hẹn giờ đăng trên Facebook" thì nút từ chối.
+- Cần bấm **Khởi động lại, giữ công việc** để thấy nút.
+
 ## Web số liệu: số liệu Page của mọi máy trên một trang — 14/12/2026
 
 - Trang riêng của bạn: **https://teo-so-lieu.pipideal.workers.dev** (Cloudflare, gói miễn phí). Mở được trên máy tính và điện thoại; đăng nhập bằng tài khoản của trang (tài khoản chủ do bạn tự tạo). Trang hiện các cột của bảng **Quản lý Page** (Người theo dõi, Đăng hôm nay, Lượt xem, Xem ≥3 giây, Xem ≥1 phút, Thời gian xem, Lấy lúc) của mọi máy; lọc theo khoảng ngày, máy, tài khoản; tìm theo tên Page hoặc Page ID. Một Page có trên nhiều máy chỉ hiện một dòng (ghi "trên N máy").
