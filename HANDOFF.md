@@ -1,5 +1,14 @@
 # Tèo Dub Studio — 29/10/2026
 
+## 24/12/2026 — "Dồn lịch cho liền…": rows with a leftover 'validate' mark (Claude Code)
+
+Owner: Video 88 stayed on 28/12 after pressing the button; chose "cách 2", then "cài đi" then "phát hành": RELEASED as 1.0.28 (commits 3be918b + 6b1f22e, release tool ran 3,874 tests, exit 0, zip SHA eaf59caf…, origin/main == local HEAD).
+
+1. **Cause**: Video 88 was pressed "Đăng ngay" 03/12 11:33, Tèo stopped at the first step (phase 'validate'); `_resume_interrupted` re-armed it but never clears `phase`; `PageScheduleStore.retime` refuses rows with a phase. Post never sent (draft, one event 'draft'). One such row on this PC.
+2. **Change** (page_schedule_compact.py + _ui only; stage copy in work/20261224-compact-validate/stage, backups in before/): `stale_validate(store,row)` (phase=='validate', no attempt/request/result, post draft/failed with no review/receipt/tracking/assets/links, no event in review/submitting/processing/published/unknown — the proof `arm_now` uses); such rows join the pool with `revive=True`; ordinary rows still go through one `retime`, revive rows one by one through `controller.pause` → `store.reschedule` → `controller.start` (failure: re-armed or reported, window stays open). No store/controller code changed.
+3. **Verification** (offline): 28 tests in test_page_schedule_compact (4 mutations of the new rules each fail a test), 592 related tests OK on stage, 94 key tests OK after install; dry run on a data copy: Video 88 28/12 11:00 → 25/12 06:00, 95/93 unchanged. Installed with no worker running (checked).
+4. **Open**: owner restarts ("Khởi động lại, giữ công việc") and presses the button again; staff PCs (F2, F3) press "Cập nhật phiên bản" + restart while no post is preparing.
+
 ## 24/12/2026 — "Dồn lịch cho liền…" button on the Page schedule tab (Claude Code)
 
 Owner approval: "phương án a, làm đi" (every free Page time, no daily cap). RELEASED as 1.0.27 on 24/12 (owner "duyệt cài"; commits 4fab0d9 + db97ff3, release tool ran 3,867 tests, exit 0, released 09:48–~10:30); installed on this PC with no worker running; it shows after "Khởi động lại, giữ công việc". Staff PCs (F2, F3) get it with "Cập nhật phiên bản" + restart while no post is preparing.
