@@ -12,10 +12,20 @@ TRANSLATION_MODELS = {
     'gpt-6-sol': 'GPT-6 Sol · cân bằng',
     'gpt-6-astra': 'GPT-6 Astra · nội dung khó',
     'gpt-5.6-luna': 'GPT-5.6 Luna · tiết kiệm hơn',
-    'gpt-5.6-terra': 'GPT-5.6 Terra · cân bằng chi phí',
-    'gpt-5.6-sol': 'GPT-5.6 Sol · chất lượng cao',
+    'gpt-5.6-terra': 'GPT-5.6 Terra · Codex đã ngừng, chọn model khác',
+    'gpt-5.6-sol': 'GPT-5.6 Sol · Codex đã ngừng, chọn model khác',
     'default': 'Mặc định Codex · như bản cũ',
 }
+# 30/12/2026: Codex no longer offers these (every Page AI run "model not supported" since 29/12 01:23).
+# They stay in TRANSLATION_MODELS so saved Page/campaign settings still load and validate unchanged;
+# pickers leave them out, and Tèo never swaps a saved model by itself.
+RETIRED_TRANSLATION_MODELS = frozenset({'gpt-5.6-terra', 'gpt-5.6-sol'})
+PAGE_AI_DEFAULT_MODEL = 'gpt-6-luna'
+
+
+def pickable_translation_models():
+    """Model id -> label for a picker: every known model except the retired ones."""
+    return {key: label for key, label in TRANSLATION_MODELS.items() if key not in RETIRED_TRANSLATION_MODELS}
 REASONING_LEVELS = {'low': 'Thấp · ít suy luận hơn', 'medium': 'Vừa', 'high': 'Cao · suy luận kỹ hơn'}
 TTS_MODELS = {'v3turbo': 'VieNeu v3 Turbo · 48 kHz', 'v3nano': 'VieNeu v3 Nano · nhẹ, 24 kHz'}
 TURBO_VOICES = ('Mai Anh', 'Trúc Ly', 'Thùy Dung', 'Ngọc Huyền', 'Adam', 'Adam bựa')

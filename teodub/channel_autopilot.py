@@ -15,6 +15,7 @@ import threading
 import time
 import uuid
 
+from teodub.ai_models import PAGE_AI_DEFAULT_MODEL
 from teodub.campaign import create_campaign, is_running, read_json, should_process
 from teodub.channel_browser import BROWSER_LABELS, profile_directory
 from teodub.channel_discovery import channel_url, scan_channel
@@ -39,7 +40,7 @@ CAPTION_STYLE = ('Caption giải trí, ngắn gọn và lôi cuốn: nêu một 
 
 def review_policy(campaigns):
     """Daily review-mode AI plan for a Page fed by channel sources: never auto-arms."""
-    return dict(campaigns=list(campaigns), model='gpt-5.6-terra', effort='low', days=1, videos_per_day=2,
+    return dict(campaigns=list(campaigns), model=PAGE_AI_DEFAULT_MODEL, effort='low', days=1, videos_per_day=2,
                 texts_per_week=0, interval_days=1, goal=CAPTION_STYLE, auto_publish=False)
 
 

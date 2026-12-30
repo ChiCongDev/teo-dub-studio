@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from teodub.ai_models import TRANSLATION_MODELS, REASONING_LEVELS
+from teodub.ai_models import TRANSLATION_MODELS, REASONING_LEVELS, PAGE_AI_DEFAULT_MODEL, pickable_translation_models
 from teodub import page_ai_source_removal as source_removal
 from teodub.campaign import read_json
 from teodub.page_ai import PageAIStore, LABELS, MAX_STYLE_SAMPLES
@@ -35,7 +35,7 @@ class PageAIPanel(ttk.Frame):
         self.timer=None
         self.enabled=tk.BooleanVar(self,False)
         self.auto=tk.BooleanVar(self,False)
-        self.model=tk.StringVar(self,TRANSLATION_MODELS['gpt-5.6-terra'])
+        self.model=tk.StringVar(self,TRANSLATION_MODELS[PAGE_AI_DEFAULT_MODEL])
         self.effort=tk.StringVar(self,REASONING_LEVELS['low'])
         self.days=tk.IntVar(self,7)
         self.videos=tk.IntVar(self,2)
@@ -234,7 +234,7 @@ class PageAIPanel(ttk.Frame):
         line=ttk.Frame(self.advanced_frame)
         line.pack(fill='x',pady=(0,5))
         ttk.Label(line,text='Mô hình').pack(side='left')
-        self.model_picker=ttk.Combobox(line,textvariable=self.model,values=list(TRANSLATION_MODELS.values()),state='readonly',width=42)
+        self.model_picker=ttk.Combobox(line,textvariable=self.model,values=list(pickable_translation_models().values()),state='readonly',width=42)
         self.model_picker.pack(side='left',padx=6)
         self.effort_picker=ttk.Combobox(line,textvariable=self.effort,values=list(REASONING_LEVELS.values()),state='readonly',width=22)
         self.effort_picker.pack(side='left')

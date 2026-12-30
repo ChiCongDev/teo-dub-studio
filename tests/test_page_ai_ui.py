@@ -37,6 +37,29 @@ class PageAIUITests(unittest.TestCase):
         self.assertEqual(row['config']['campaigns'],[self.campaign])
         self.invoke.assert_not_called()
 
+    def test_retired_model_is_not_offered_and_a_new_page_starts_on_a_live_model(self):
+        offered=set(self.panel.model_picker.cget('values'))
+        self.assertNotIn(TRANSLATION_MODELS['gpt-5.6-terra'],offered)
+        self.assertNotIn(TRANSLATION_MODELS['gpt-5.6-sol'],offered)
+        self.assertIn(TRANSLATION_MODELS['gpt-6-luna'],offered)
+        self.assertEqual(self.panel.model.get(),TRANSLATION_MODELS['gpt-6-luna'])
+
+    def test_page_saved_with_a_retired_model_still_opens_and_keeps_it_until_the_owner_picks_another(self):
+        import time
+        config=dict(self.config,model='gpt-5.6-terra',effort='low',auto_publish=True)
+        original=self.store.save(self.account,self.page,config,time.time()+86400,False)
+        self.panel.destroy()
+        self.panel=PageAIPanel(ttk.Notebook(self.tk),self.manager)
+        self.assertEqual(self.panel.model.get(),TRANSLATION_MODELS['gpt-5.6-terra'])
+        self.assertIn('Codex đã ngừng',self.panel.model.get())
+        self.assertEqual(self.store.policy(self.account,self.page),original)
+        self.panel.save()
+        self.assertEqual(self.store.policy(self.account,self.page)['config']['model'],'gpt-5.6-terra')
+        self.panel.model.set(TRANSLATION_MODELS['gpt-6.1-sol'])
+        self.panel.save()
+        self.assertEqual(self.store.policy(self.account,self.page)['config']['model'],'gpt-6.1-sol')
+        self.invoke.assert_not_called()
+
     def test_collapsed_options_preserve_saved_policy_values_and_only_save_on_request(self):
         import time
         config=dict(self.config,days=6,interval_days=6,videos_per_day=1,texts_per_week=2,
@@ -187,7 +210,7 @@ class PageAIUITests(unittest.TestCase):
         saved=self.store.policy(self.account,self.page)
         self.assertEqual(set(saved['config']['campaigns']),{self.campaign,other})
         self.assertFalse(saved['enabled'])
-        self.assertEqual(saved['config']['model'],'gpt-5.6-terra')
+        self.assertEqual(saved['config']['model'],'gpt-6-luna')
         self.panel.load()
         self.assertEqual(set(self.panel.sources.get_children()),{self.campaign,other})
         self.invoke.assert_not_called()

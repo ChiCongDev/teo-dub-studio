@@ -28,6 +28,23 @@ class ModelTests(unittest.TestCase):
                 with self.subTest(key=key, value=invalid), self.assertRaises(ValueError):
                     ai_models.validate_models({key: invalid})
 
+    def test_retired_models_still_validate_for_saved_settings_but_are_not_pickable(self):
+        for name in ('gpt-5.6-terra', 'gpt-5.6-sol'):
+            with self.subTest(model=name):
+                self.assertIn(name, ai_models.RETIRED_TRANSLATION_MODELS)
+                self.assertEqual(ai_models.validate_models(dict(translation_model=name))['translation_model'], name)
+                self.assertEqual(ai_models.translation_selection(name, 'low'), dict(model=name, reasoning_effort='low'))
+                self.assertNotIn(name, ai_models.pickable_translation_models())
+        pickable = ai_models.pickable_translation_models()
+        self.assertEqual(set(pickable) | ai_models.RETIRED_TRANSLATION_MODELS, set(ai_models.TRANSLATION_MODELS))
+        self.assertIn(ai_models.PAGE_AI_DEFAULT_MODEL, pickable)
+        self.assertIn(ai_models.NEW_MODELS['translation_model'], pickable)
+
+    def test_new_channel_source_review_policy_uses_a_live_model(self):
+        from teodub import channel_autopilot
+        self.assertEqual(channel_autopilot.review_policy(['c'])['model'], ai_models.PAGE_AI_DEFAULT_MODEL)
+        self.assertNotIn(channel_autopilot.review_policy(['c'])['model'], ai_models.RETIRED_TRANSLATION_MODELS)
+
     def test_tts_factory_uses_distinct_models_and_does_not_reuse_wrong_engine(self):
         factory = Mock(side_effect=[object(), object()])
         with patch.dict('sys.modules', {'vieneu': SimpleNamespace(Vieneu=factory)}), \
